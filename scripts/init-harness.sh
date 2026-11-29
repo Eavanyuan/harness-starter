@@ -172,7 +172,7 @@ node -e '
   const mExt = related ? /^([a-z][a-z0-9-]*):([A-Za-z0-9._/-]{1,64})$/.exec(related) : null;
   const state = {
     meta: {
-      schema_version: 1,
+      schema_version: 2,
       task: slug,
       task_type: type,
       related_task: related || null,
@@ -181,6 +181,9 @@ node -e '
       baseline: baseline || null,
       affected_ids: type === "change" || type === "bugfix" ? [] : null,
       change_tier: null,
+      // 新任务一律要求 TODO 带 acceptance（逐字取自 WBS 的「验收标准」列）。
+      // 存量任务由 MIGRATIONS[1] 补 false，不追溯——升级不该让历史任务集体转红。
+      acceptance_required: true,
       created_at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
       flow_tier: tier,
       init_flow_tier: tier, // 建档存底（复审抓回）：checkStage 比对两者，中途改档即拦

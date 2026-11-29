@@ -91,6 +91,14 @@ echo "== 4. 改门禁代码 → 应拦截（考卷不能被考生改）=="
 payload Edit "hooks/guard_state.mjs"
 check "hook 保护区必拦" 2 "$(run_write)"
 
+# scripts/ 与 hooks/ 同级：doctor / ci-verify / verify-run / init-harness 都是判定器与
+# 证据包装器，改它等于改考卷。漏拦的代价是判定器可被静默改写，误拦的代价只是一条放行条。
+echo "== 4b. 改判定器脚本 → 同样必拦 =="
+payload Edit "scripts/ci-verify.mjs"
+check "scripts/ 判定器必拦" 2 "$(run_write)"
+payload Edit "scripts/verify-run.sh"
+check "证据包装器必拦" 2 "$(run_write)"
+
 echo "== 5. 改模板 → 应拦截 =="
 payload Write "templates/FS-功能规格.md"
 check "模板保护区必拦" 2 "$(run_write)"

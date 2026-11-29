@@ -44,6 +44,11 @@ export function cmdClose(target, slug, opts = {}) {
   // 日志/TODO id 按 slug 派生：固定 id 会在第二个任务上撞归属保护
   // （verify-run 拒绝覆盖被他人引用的证据——实测 usability-fixes 后 ack-hotfix 即撞）。
   const gateId = `CLOSE-GATE-${String(slug).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 60)}`;
+  // 这条 TODO 是 close 自己造的，验收标准也只能由它给：新任务（schema v2，
+  // acceptance_required=true）在完成态会逐条判 acceptance，漏了就等于
+  // "工具生成的叶子不受自己定的规矩约束"——收尾处最不该出现这种例外。
+  const GATE_ACCEPTANCE =
+    '`npm run gate` 退出码 0，且 .ai/verify/CLOSE-GATE-<slug>.log 存在、头里有 # exit_code: 0 与 # task 归属';
   let gateTodo = todos.find((t) => t.id === gateId);
   if (!gateTodo) {
     gateTodo = {
@@ -54,8 +59,12 @@ export function cmdClose(target, slug, opts = {}) {
       verify: null,
       ooda_stage: 'act',
       audit: null,
+      acceptance: GATE_ACCEPTANCE,
     };
     todos.push(gateTodo);
+  } else if (!gateTodo.acceptance) {
+    // 重跑兼容：v2 之前建的 CLOSE-GATE 叶子没有这个字段，补上而不是判它红。
+    gateTodo.acceptance = GATE_ACCEPTANCE;
   }
   const open = todos.filter((t) => t.id !== gateId && t.status !== 'completed' && t.status !== 'done');
   if (open.length) {

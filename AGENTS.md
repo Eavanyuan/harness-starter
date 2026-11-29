@@ -11,7 +11,7 @@
 ## 硬规则（每次都要生效）
 
 1. 验证纪律见 `.ai/rules/verification.md`，五条不裁剪。验证命令**必须**用 `bash scripts/verify-run.sh <todo-id> -- <命令>` 包装——裸跑的日志无标准头，CI 判"未入库"。
-2. 进度只认 `.ai/tasks/<slug>/state.json`，不认会话记忆。一个任务一份，并行任务不要合并。TODO 完成时 `verify` 是**对象** `{"log_path":"..."}`（不是字符串），`ooda_stage` 用 `audit`（不是 `done`），`audit` 四项齐填。
+2. 进度只认 `.ai/tasks/<slug>/state.json`，不认会话记忆。一个任务一份，并行任务不要合并。TODO 完成时 `verify` 是**对象** `{"log_path":"..."}`（不是字符串），`ooda_stage` 用 `audit`（不是 `done`），`audit` 四项齐填。TODO 的 `acceptance` 逐字取自 WBS 验收标准列——它是"做完"的定义，进 `doing` 前必须有（定不出来写 `acceptance_waived` 说明理由）；要改窄走 `deviations`，不许按实现改写。
 3. 改代码前必须加载 `applies_to` 命中的 `.skills/*/SKILL.md`，其 `## Stage 0` 未完成不得动手（读不完等于没有）。
 4. **审查代码（无论正式 CR 还是本地随手审）同样必须先跑 `resolve-skills --diff` 并按命中 skill 的硬规则表逐条核**。不加载 skill 就审 = 凭记忆操作 = 没审。审查产出按 `templates/CR-代码审查记录.md` 格式（含 §0 硬规则逐条核表）。
 5. 只读 agent 不许调 `Edit` / `Bash` 改源码。改 `agents/*.agent.md` / `hooks.manifest.json` 后必须跑 `build:agents` / `build:hooks`。
@@ -59,7 +59,7 @@ ls .ai/tasks/ && npm run verify:state
 - 不许绕过门禁：删 `verify` 字段、改 `status` 枚举、`ooda_stage` 填 `act`——`guard_state` 拦，CI 再判。
 - 不许 `git push --force`、`rm -rf /`、读 `.env`（`.env.example` 例外）、管道执行远程脚本。
 - **硬门禁不是处处都有**：Claude / 已信任 ZCode 拦；DeepSeek 独立调用、人手动 commit 只有 CI 兜底。
-- 不许手改生成物（`.claude/`、`.zcode/`、`prompts/`）；不改考卷区（`hooks/`、`templates/`、`agents/`、`harness.config.json`）——需改由人加 `hooks/write-allowlist.txt` 带到期日放行条并同批补测试。
+- 不许手改生成物（`.claude/`、`.zcode/`、`prompts/`）；不改考卷区（`hooks/`、`scripts/`、`templates/`、`agents/`、`harness.config.json`）——需改由人加 `hooks/write-allowlist.txt` 带到期日放行条并同批补测试。
 - 不许在共享分支上改别人的 `state.json`。
 
 ## 写入范围

@@ -8,7 +8,7 @@
  *
  * 三类判据，都基于路径而非 agent 身份：
  *   generated → 手改必然被下一次 build 覆盖，直接拒
- *   protected → 考卷区（门禁代码、配置、模板、agent 定义），改它要走人工放行
+ *   protected → 考卷区（门禁代码、判定器脚本、配置、模板、agent 定义），改它要走人工放行
  *   sensitive → 凭据类文件，一律拒
  *
  * 为什么不做「这个 agent 只能写自己 writes 声明的路径」：

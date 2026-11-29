@@ -1117,6 +1117,41 @@ node -e 'const fs=require("fs");const p=process.argv[1]+"/package.json";const j=
 node "$HERE/scripts/harness-cli.mjs" close "$CL" close-demo >"$TMP/cl4" 2>&1
 check "幂等：已 done 再 close → exit 0 且无事可做" 0 "$?"
 
+echo "== 53. 高于工具的 schema：可以看，不能推 =="
+# 背景：schema 升到 2 之后，几条读取路径对"读不懂"的处理并不一致——
+# 判定侧 throw、review-packet 单任务 die(64) 都对；resume 抛栈、review-packet 列表
+# 静默跳过（评审包少一个任务却退 0）都不对。这里断的是"读不懂被处理成了什么"，
+# 不是"脚本没崩"：崩溃和假装没事，在证据链上是同一类错误的两面。
+V3="$TMP/v3only"
+mkdir -p "$V3/.ai/tasks/future-task"
+cat > "$V3/.ai/tasks/future-task/state.json" <<'JSON'
+{"meta":{"schema_version":99,"task":"future-task"},"stage":"impl",
+ "todos":[{"id":"T1","status":"completed"},{"id":"T2","status":"pending"}]}
+JSON
+
+out="$(CLI resume "$V3" future-task 2>&1)"; code=$?
+check "resume 对 v99 退 3（有待人处理的事，不是 0）" 3 "$code"
+expect_out "说明工具只认到旧版本" "只认到" "$out"
+printf '%s' "$out" | grep -q "下一阶段" && r=有 || r=无
+check "不打印下一阶段（那是推进建议，此刻不能给）" 无 "$r"
+printf '%s' "$out" | grep -qE '^[[:space:]]+at |^Error:' && r=抛栈 || r=干净
+check "不吐 JS 栈帧" 干净 "$r"
+expect_out "仍报出未完成 TODO 的 id（信息不丢）" "T2" "$out"
+
+out="$(CLI resume "$V3" future-task --decide B1=x --by 人 2>&1)"; code=$?
+check "带 --decide 时拒绝写回（退 64，不静默丢结论）" 64 "$code"
+expect_out "说明为什么不能写" "不要在这份 state 上记结论" "$out"
+
+out="$(CLI review-packet "$V3" 2>&1)"; code=$?
+check "review-packet 列表对读不懂的任务退 1（改造前退 0）" 1 "$code"
+expect_out "该行标 ✗ 而不是悄悄跳过" "✗" "$out"
+
+V3B="$TMP/v3broken"
+mkdir -p "$V3B/.ai/tasks/broken-task"
+printf '{"meta":{' > "$V3B/.ai/tasks/broken-task/state.json"
+out="$(CLI review-packet "$V3B" 2>&1)"; code=$?
+check "坏 JSON 同样退 1（同一形态，一起修）" 1 "$code"
+
 echo
 printf "结果：%d 通过，%d 失败\n" "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

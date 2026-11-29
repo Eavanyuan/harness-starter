@@ -7,7 +7,13 @@
 #
 # 日志写到 .ai/verify/<id>.log，头部固定 4 行（有测试计数时 5 行），
 # 供 hooks/lib/verify.mjs 机器校验（只认前 5 行，别往里插别的）。
-# 末尾保留输出尾部 200 行：足够定位失败原因，又不会把仓库撑大。
+#
+# 头部之后分三段（顺序固定，别调）：
+#   1) suite summary —— 永不截断。只留结论行（"结果：N 通过，M 失败"）与套件名，
+#      不占体积，却能在日志被截断时证明"每个套件真跑过、真有断言计数"。
+#   2) output —— 成功时头 30 + 尾 200；失败时写全量（上限 20000 行）。
+#      失败才是需要完整原因的场景：断言输出 2000 行堆栈时，尾部 200 只剩噪音。
+#   3) 两种情况下 summary 都在，所以"证据完整"不取决于这次跑成功还是失败。
 set -uo pipefail
 # 把 pipefail 传给被跑的命令（P2-2）。
 #
@@ -171,6 +177,67 @@ done < <(
   ' "$BENCH" | sort
 )
 
+OUT_LINES="$(wc -l <"$OUT" | tr -d ' ')"
+
+# ---- 套件结论摘要（永不截断）----
+# 实测：npm run gate 全量上千行、十几个套件带结论行，tail -n 200 里只剩 4 个。
+# 那份入库证据于是只能证明 4 个套件真跑过，其余只剩零散 ✓，
+# 正是 .ai/rules/verification.md 第 1 条禁止的"只有 OK 没有断言计数，属于自我声明"。
+#
+# 配对规则只有三条，覆盖现有三种结论文案：
+#   `> pkg@ver <script>`       → 新套件（npm 每个 script 都会打这一行）
+#   `> <别的东西>`             → 命令回显，跳过（含 gate 自己那条 && 链）
+#   `^\s*结果：...$`          → 归给最近一个还没结论的套件
+# 一个套件都认不出来（例如直接跑 mvn）就整段不写，不在证据里塞噪音。
+SUITE_SUMMARY="$(node -e '
+  const fs = require("fs");
+  const lines = fs.readFileSync(process.argv[1], "utf8").split("\n");
+  const suites = [];
+  let cur = null;
+  for (const l of lines) {
+    const m = l.match(/^> [^@\s]+@\S+ (\S+)$/);
+    if (m) { cur = { name: m[1], verdicts: [] }; suites.push(cur); continue; }
+    if (/^> /.test(l)) continue;
+    const r = l.match(/^\s*结果：(.+?)\s*$/);
+    if (!r) continue;
+    if (!cur) { cur = { name: "(未命名)" }; cur.verdicts = []; suites.push(cur); }
+    // 一个脚本打多条结论行是合法的（test:ledger 先 13 后 42）：只留最后一条等于凭空少一个数。
+    cur.verdicts.push(r[1]);
+  }
+  if (!suites.length) process.exit(0);
+  // 直接跑 `bash test/xxx.sh` 时没有 npm 的 `> pkg@ver <script>` 标记，只有一条结论行。
+  // 这时不编一个"(未命名)套件"——名字是假的，指认就无从谈起。只给结论本身。
+  const named = suites.some((s) => s.name !== "(未命名)");
+  const FAIL = /(^|[^0-9])[1-9][0-9]*\s*失败/;
+  const isFail = (v) => FAIL.test(v) || v.indexOf("✗") >= 0;
+  const allV = suites.reduce((a, s) => a.concat(s.verdicts), []);
+  const failedCount = allV.filter(isFail).length;
+  const out = [];
+  if (!named) {
+    out.push("# 结论：" + allV.join(" / ") + (failedCount ? "（判失败 " + failedCount + " 条）" : ""));
+  } else {
+    const counted = suites.filter((s) => s.verdicts.length);
+    const total = allV.length;
+    const failed = counted.filter((s) => s.verdicts.some(isFail));
+    out.push("# " + suites.length + " 个套件行，" + counted.length + " 个有结论行（共 " + total + " 条），判失败 " + failed.length);
+    const MAX = 26;
+    for (const s of suites.slice(0, MAX)) {
+      out.push("#   " + s.name.padEnd(20) + " " + (s.verdicts.length ? s.verdicts.join(" / ") : "—"));
+    }
+    if (suites.length > MAX) out.push("#   …（还有 " + (suites.length - MAX) + " 个未列出）");
+    const noV = suites.filter((s) => !s.verdicts.length).map((s) => s.name);
+    if (noV.length) out.push("# 未出结论行：" + noV.join(", "));
+  }
+  // 摘要与整体退出码打架时必须自己说出来：否则读的人看到"判失败 0 + exit_code: 2"，
+  // 只会以为摘要算错了。真实原因通常是失败发生在套件之外（安装、语法、前置命令），
+  // 而这种失败恰恰没有任何"结果："行可以承载——不说就是漏证。
+  const code = Number(process.argv[2]);
+  if (code !== 0 && failedCount === 0) {
+    out.push("# 注意：整体退出码 " + code + "，但没有任何结论行显示失败 —— 失败发生在套件之外（安装/语法/前置命令），见下方 output");
+  }
+  process.stdout.write(out.join("\n"));
+' "$OUT" "$CODE" 2>/dev/null || true)"
+
 {
   echo "# cmd: ${CMDLINE}"
   echo "# started: ${START}"
@@ -185,8 +252,31 @@ done < <(
   if [ "$TESTS_TOTAL" -gt 0 ]; then
     echo "# tests: total=${TESTS_TOTAL} failures=${TESTS_FAIL} errors=${TESTS_ERR} skipped=${TESTS_SKIP}（来源 surefire-reports，非 stdout）"
   fi
-  echo "# ---- output tail (last 200 lines) ----"
-  tail -n 200 "$OUT"
+  # 摘要段的位置是硬约束：# tests 之后、output 之前。
+  # parseExitCode 只扫前 5 行、checkAuditTestsMatch 只在前 4000 字节里找 `# tests`，
+  # 插在这里两个口径都不动；插到头部前面就会把 exit_code 挤出窗口。
+  if [ -n "$SUITE_SUMMARY" ]; then
+    echo "# ---- suite summary (never truncated) ----"
+    printf '%s\n' "$SUITE_SUMMARY"
+  fi
+  if [ "$CODE" -eq 0 ]; then
+    if [ "$OUT_LINES" -le 230 ]; then
+      echo "# ---- output (full, ${OUT_LINES} lines) ----"
+      cat "$OUT"
+    else
+      echo "# ---- output (head 30 + tail 200 of ${OUT_LINES} lines; 失败时写全量) ----"
+      head -n 30 "$OUT"
+      tail -n 200 "$OUT"
+    fi
+  elif [ "$OUT_LINES" -le 20000 ]; then
+    echo "# ---- output (full, ${OUT_LINES} lines; exit≠0) ----"
+    cat "$OUT"
+  else
+    echo "# ---- output (truncated: ${OUT_LINES} lines; kept head 6000 + tail 14000) ----"
+    head -n 6000 "$OUT"
+    echo "# ...（中间 $((OUT_LINES - 20000)) 行省略）..."
+    tail -n 14000 "$OUT"
+  fi
 } >"$LOG"
 
 # ---- 性能基线比对（P0 卡点 2，2026-11-19）----

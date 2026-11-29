@@ -234,7 +234,7 @@
       "\\.p12$"
     ],
     "writeGuards": {
-      "note": "三类写入拦截，判据是路径而非 agent 身份——CLI 的 PreToolUse 载荷里没有 agent 名，硬做身份校验只会变成自欺。generated 手改必被覆盖；protected 是考卷区，改它需人工放行；sensitive 一律拒（Exempt 里的示例文件除外，否则门禁会把唯一合法的出路也堵死）。已知边界：agents 的 writes 字段是交接契约，不是运行时门禁——声明了窄 writes 的 agent（含只写文档的）在运行时仍可写任何未受保护路径，如业务源码。这道残余风险的兜底是 CR 与 .ai/writes.json 的 CI diff，不是 hook；要真正收紧只能裁 capabilities（生成期裁工具集）或进程级沙箱。",
+      "note": "三类写入拦截，判据是路径而非 agent 身份——CLI 的 PreToolUse 载荷里没有 agent 名，硬做身份校验只会变成自欺。generated 手改必被覆盖；protected 是考卷区，改它需人工放行；sensitive 一律拒（Exempt 里的示例文件除外，否则门禁会把唯一合法的出路也堵死）。已知边界：agents 的 writes 字段是交接契约，不是运行时门禁——声明了窄 writes 的 agent（含只写文档的）在运行时仍可写任何未受保护路径，如业务源码。这道残余风险的兜底是 CR 与 .ai/writes.json 的 CI diff，不是 hook；要真正收紧只能裁 capabilities（生成期裁工具集）或进程级沙箱。protected 里的 scripts/ 与 hooks/ 同级：doctor / ci-verify / verify-run / init-harness 都在那儿，它们是判定器与证据包装器，不是项目业务脚本——下游自有脚本不要放 scripts/ 顶层，或由人加一条窄放行条（不要写 scripts/** 这种整目录放行条，那等于当场取消保护）。",
       "generated": [
         ".claude/agents/**",
         ".claude/commands/**",
@@ -249,6 +249,7 @@
       ],
       "protected": [
         "hooks/**",
+        "scripts/**",
         "harness.config.json",
         "agents/**",
         "templates/**",

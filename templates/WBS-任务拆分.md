@@ -2,6 +2,10 @@
 
 > 产出：`feature-decomposer` · 写入 `state.todos` 并落盘 `docs/02-features/<module>/<slug>.wbs.md`
 > 规则：叶子必须可独立验证；不按文件拆；每栈有且仅有一个统一验证 TODO。
+>
+> **「验收标准」列会被逐字投影进 `state.todos[].acceptance`**（执行时 `guard_state` 判它非空，
+> 见 `hooks/lib/verify.mjs` 的 `checkTaskTraceability`）。所以这一列不是给人看的说明，
+> 是写进状态机的判据：**它得可证伪**——写完能被一次调用/一次构建区分对错的句子才算。
 
 ## 1 拆分树
 
@@ -39,6 +43,8 @@ T1 ──→ T2 ──→ V1
 
 - 叶子写成「改 A.java」——按文件拆，无法验证完成
 - 叶子没有验收标准——无法判定 done
+- 验收标准写成「实现完成」「功能正常」「已跑通」——不可证伪，写进 `acceptance` 也只是换了个位置的空话
+- `state.todos[].acceptance` 与这张表不一致（改窄了没记 `deviations`）——评审看到的和执行的不是一件事
 - `spec_ref` 留空，或指向 FS 里不存在的小节——这叫**悬空任务**：拆的时候 FS 还没有那一节，做完才发现没人要
 - FS 有 §4.x 却没有任何任务对应——**漏做**，而且交付前不会有人发现
 - 实现 TODO 自己跑全量测试——应由统一验证 TODO 收口

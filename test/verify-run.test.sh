@@ -168,6 +168,55 @@ check "日志头含当前 HEAD 的短 hash" 0 "$r"
 grep -q '^# commit: [0-9a-f]\{7,40\}$' .ai/verify/T8.log && r=0 || r=1
 check "commit 行格式合法（窗口内第 5 行）" 0 "$r"
 
+echo "== 11. 套件结论摘要：不因截断而丢结论 =="
+# 实测：npm run gate 全量上千行、十几个套件结论行，tail -n 200 里只剩 4 个。
+# 那份入库证据于是只能证明 4 个套件真跑过，其余只剩零散 ✓ ——
+# 正是 .ai/rules/verification.md 第 1 条禁止的"只有 OK 没有断言计数，属于自我声明"。
+# 这里造一个 300 行、两个套件都带结论的输出，断言结论行一定留得住。
+FAKE='
+fmt() { printf "> fake@1.0.0 %s\n> node x.js\n" "$1"; i=0; while [ $i -lt 150 ]; do echo "noise line $i"; i=$((i+1)); done; printf "结果：5 通过，0 失败\n"; }
+fmt test:alpha; fmt test:beta
+'
+bash scripts/verify-run.sh S1 -- bash -c "$FAKE" >/dev/null 2>&1
+LINES1="$(wc -l < .ai/verify/S1.log | tr -d ' ')"
+grep -q 'suite summary' .ai/verify/S1.log && r=有 || r=无
+check "成功日志含摘要段" 有 "$r"
+check "摘要里两个套件的结论行都在" 2 \
+  "$(sed -n '/suite summary/,/^# ---- output/p' .ai/verify/S1.log | grep -c '5 通过，0 失败')"
+check "成功时仍然截断（不把 300 行原样入库）" ok \
+  "$([ "$LINES1" -lt 300 ] && echo ok || echo "$LINES1 行")"
+
+echo "== 11b. 同一脚本打多条结论行，不许只留最后一条 =="
+# 实测：test:ledger 先打「13 通过」再打「42 通过」。旧配对规则遇到"当前套件已有结论"
+# 就把后面那条丢掉，摘要于是少一个数——摘要的价值全在"一个都不少"，少一条就没人敢信它。
+bash scripts/verify-run.sh S3 -- bash -c 'printf "> fake@1.0.0 test:multi\n> node x.js\n结果：13 通过，0 失败\n结果：42 通过，0 失败\n"' >/dev/null 2>&1
+check "两条结论行都进摘要（聚合在同一行）" 1 \
+  "$(grep -c '13 通过，0 失败 / 42 通过，0 失败' .ai/verify/S3.log)"
+
+echo "== 11c. 非 npm 命令（没有套件标记）不编假套件名 =="
+# `bash test/xxx.sh` 这类直跑只有一个结论行。编一个"(未命名)套件"是假指认：
+# 名字既然是编的，"出错时该找谁"这个问题就答不出来。只要结论本身即可。
+bash scripts/verify-run.sh S4 -- bash -c 'printf "结果：7 通过，0 失败\n"' >/dev/null 2>&1
+check "不出现 (未命名) 假名" 0 "$(grep -c '未命名' .ai/verify/S4.log)"
+check "结论本身仍写进摘要" 1 "$(grep -c '^# 结论：7 通过，0 失败$' .ai/verify/S4.log)"
+
+echo "== 12. 失败时反而要全量（原因最可能在中间）=="
+# 失败才是需要完整原因的场景：断言输出 2000 行堆栈时，尾部 200 只剩噪音。
+# 这里用换行接 `exit 1` 而不是 `; exit 1`：$FAKE 本身以换行结尾，
+# 拼上分号会得到 "\n; exit 1" —— bash 报语法错误退 2，测的就不再是退出码 1 那条路径。
+bash scripts/verify-run.sh S2 -- bash -c "$FAKE
+exit 1" >/dev/null 2>&1
+LINES2="$(wc -l < .ai/verify/S2.log | tr -d ' ')"
+check "失败日志保留全量输出" ok \
+  "$([ "$LINES2" -ge 300 ] && echo ok || echo "$LINES2 行")"
+check "exit_code 仍在前 5 行（机器口径不变）" 1 \
+  "$(head -5 .ai/verify/S2.log | grep -c '^# exit_code: 1$')"
+check "失败日志也有摘要段" 1 "$(grep -c 'suite summary' .ai/verify/S2.log)"
+# 摘要与退出码打架时摘要必须自己声明：否则"判失败 0 + exit_code: 1"读起来像摘要算错，
+# 而真实原因是失败发生在套件之外（这条用例里就是 exit 1 本身）。
+check "整体失败但套件都没红 → 摘要显式说明失败在套件之外" 1 \
+  "$(grep -c '失败发生在套件之外' .ai/verify/S2.log)"
+
 echo
 printf "结果：%d 通过，%d 失败\n" "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

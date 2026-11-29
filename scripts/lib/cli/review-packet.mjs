@@ -104,15 +104,20 @@ export function cmdReviewPacket(target, slug, opts) {
     console.log(`[harness] review-packet ${target} —— ${tasks.length} 个任务`);
     let pending = 0;
     for (const t of tasks) {
+      // 这两处原本只是打一行就 continue：清单里少一个任务，退出码却是 0。
+      // 人看到的是"看起来完整"的评审包，机器报的是"没问题"——两边都错，而且互相印证。
+      // 计入 pending 之后它们会让命令失败，这才是"评审包不完整"该有的样子。
       if (!t.state) {
-        console.log(`  ! ${t.slug}  state.json 无法解析`);
+        console.log(`  ✗ ${t.slug.padEnd(30)} state.json 无法解析 —— 评审包不完整`);
+        pending += 1;
         continue;
       }
       let state;
       try {
         state = migrate(t.state).state;
       } catch (e) {
-        console.log(`  ! ${t.slug}  ${e.message}`);
+        console.log(`  ✗ ${t.slug.padEnd(30)} ${e.message} —— 评审包不完整`);
+        pending += 1;
         continue;
       }
       const fails = checkCompleteness(state, target);

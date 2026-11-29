@@ -125,6 +125,20 @@ function report(statePath, name) {
     problems.push(`${name}: ${f.id} [${f.rule}] ${f.reason}`);
   }
 
+  // 证据止于编译：实现类 TODO 的 tests 填 deferred 是合法设计（由该栈唯一的统一验证
+  // TODO 收口），但"有 deferred 却没有任何 V* 收口 TODO"意味着这些测试永远没人跑。
+  // 只出 notice 不判 problem：真到 done 时未收尾的 TODO 已被 checkStageExit 拦住，
+  // 这里兜的是"任务还在中途、人以为测试有人管"的那种静默漏做。
+  const deferred = (state.todos || []).filter(
+    (t) => t && t.audit && t.audit.tests === 'deferred' && (t.status === 'completed' || t.status === 'done')
+  );
+  const hasCollector = (state.todos || []).some((t) => t && /^V\d/i.test(String(t.id || '')));
+  if (deferred.length && !hasCollector) {
+    notices.push(
+      `${name}: ${deferred.length} 个 TODO 的 audit.tests 是 deferred，但没找到 V* 统一验证 TODO —— 这些测试没有收口点，证据止于编译（WBS §3 要求每栈有且仅有一个统一验证 TODO）`
+    );
+  }
+
   // 检查范围由 artifacts 声明决定。没声明就检不到，这件事必须可见——
   // 否则"完备性通过"会被读成"文档没问题"，而实际上一个字节都没看。
   // 已封存的任务豁免：它不再往前走，要求它补登记只会让人去补一份假产物。

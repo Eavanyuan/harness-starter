@@ -48,13 +48,24 @@ export const OODA_STAGES = ['observe', 'orient', 'decide', 'act', 'audit'];
  * 注意：migrate 只产出"校验视图"，hook 不改写落盘内容——缺 schema_version 的
  * 存量 state 按链首（0）升级后校验，磁盘上一个字节都不动。
  */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 const MIGRATIONS = {
   // 0 → 1：任务类型与追溯字段（change/bugfix 双入口）。只补默认值，不删既有字段。
   0: (s) => {
     s.meta = s.meta || {};
     if (s.meta.task_type === undefined || s.meta.task_type === null) s.meta.task_type = 'feature';
+    return s;
+  },
+  // 1 → 2：TODO 验收标准入 state（todo.acceptance）。
+  // 存量任务显式关掉，不追溯——与"旧日志没有计数行则跳过（不追溯存量）"同律：
+  // 升级不该让历史任务和自己的全部夹具集体转红，那只会催生一次批量改数据。
+  // 要收紧某个老任务，把它重开时手动把 acceptance_required 翻成 true。
+  1: (s) => {
+    s.meta = s.meta || {};
+    if (s.meta.acceptance_required === undefined || s.meta.acceptance_required === null) {
+      s.meta.acceptance_required = false;
+    }
     return s;
   },
 };
@@ -87,6 +98,14 @@ export function migrate(state) {
  * TODO 就从证据链里蒸发了，CI 照样绿灯。done 是 completed 的历史别名，保留兼容。
  */
 export const TODO_STATUSES = ['pending', 'doing', 'completed', 'done'];
+
+/**
+ * 验收标准的占位形态：`<待填>`、`TODO`、`TBD`、`—` 这类写上去等于没写的东西。
+ * 机器只判"有没有写"，判不了"写得对不对"——后者归 CR §0 逐条核。
+ * 不要在这里加语义判断（"实现完成"这种不可证伪句也拦不住），那会把这条判据
+ * 变成一场与模型的措辞博弈，而真正的防线是审查者手里有 FS 小节可以对照。
+ */
+export const ACCEPTANCE_PLACEHOLDER_RE = /^(?:<[^>]{0,40}>|待[填补写充]|todo|tbd|n\/a|\.{2,}|…|[-—])$/i;
 
 /**
  * 任务类型与追溯字段（变更/修复流程的机器可判子集）。
@@ -1154,6 +1173,37 @@ export function checkTaskTraceability(state, repo = REPO_ROOT) {
         id: t.id || '(task)',
         rule: 'trace',
         reason: `决策工作包已标完成，但仍有 ${unresolved.length} 条 blocker 未决——决策没落全，完成态不成立`,
+      });
+    }
+  }
+
+  // TODO 验收标准（todo.acceptance）：进入 doing 前必须写清"这次改动怎么算对"。
+  //
+  // 为什么判在 state 上而不判在 WBS 上：WBS 早就有这一列，checkCompleteness 也早就在判它
+  // 非空——但那是文档层。AGENTS.md 要求"进度只认 state.json"，于是 coder 照 text 写码、
+  // 门禁判不了、CR 没有对照物。文档层严格、状态层空着，是这套 harness 最容易出的脱钩。
+  //
+  // 为什么拦 doing 而不是拦 pending：把 todo 写成 pending 是合法的（那正是写 acceptance
+  // 的位置），而"每写一次进度就被拦"是 guard_state 已知的失效模式。拦进入 doing 这一刻，
+  // 一个 TODO 只会被拦一次，补上就再也不会。
+  //
+  // 为什么放这里而不是 validateTodos：那个函数只收 todos 数组，看不到 meta 上的开关，
+  // 要判就得改签名 + 改三个调用点。这里本来就有 full state、本来就在 hook 与 CI 两侧跑。
+  if (meta.acceptance_required === true) {
+    for (const t of state.todos || []) {
+      if (!t || t.kind === 'decision') continue;
+      if (t.status !== 'doing' && t.status !== 'completed' && t.status !== 'done') continue;
+      const acc = typeof t.acceptance === 'string' ? t.acceptance.trim() : '';
+      if (acc && !ACCEPTANCE_PLACEHOLDER_RE.test(acc)) continue;
+      const waived = typeof t.acceptance_waived === 'string' ? t.acceptance_waived.trim() : '';
+      if (waived) continue;
+      failures.push({
+        id: t.id || '(无 id)',
+        rule: 'acceptance',
+        reason:
+          '缺 acceptance（这次改动怎么算对的预期）——它逐字取自 WBS 的「验收标准」列，' +
+          '不要按实现重写一遍，那等于把实现当期望。确实还定不出来（探索性改动）就写 ' +
+          'acceptance_waived 说明理由，那句话本身会被 CR 读到',
       });
     }
   }

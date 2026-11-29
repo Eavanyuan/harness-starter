@@ -53,6 +53,7 @@
 | `abandoned` | **判据** | `checkStage()` — `status=abandoned` 时必须有 `reason`。没有理由的封存等于静默删除：事后没人知道这任务为什么停。形状 `{at, by, reason, at_stage, open_todos, todos_total}`，由 `abandon` 命令写入，不手改 |
 | `risk_tier` | 判据（弱） | `checkStage()` 判枚举 `LOW/MEDIUM/HIGH`。风险等级如何影响流程由人按 `guides/` 决定，机器不据此加减门禁 |
 | `no_todo_reason` | 判据 | `checkStageExit()` — `stage=done` 且 `todos` 为空时必须写清理由 |
+| `acceptance_required` | **判据** | `checkTaskTraceability()` — 为 `true` 时，非 `pending` 且非 `decision` 的 TODO 必须带 `acceptance`（或 `acceptance_waived`）。新任务由 `init-harness.sh` 写 `true`；存量任务由 `MIGRATIONS[1]` 补 `false`，不追溯。**它是开关不是档案**：想收紧某个老任务，重开时手动翻成 `true` |
 | `ui_scope` | 声明 | 目前无机器语义。写它是给人看的范围说明；**不要据此认为 UI 相关门禁存在** |
 | `trust_level` | 声明 | 同上。信任级别影响的是 hook 接线（`targets.*.hooksFile`），不是 state 里这个字符串 |
 | `deviations` | **判据** | `checkStageExit()` — `stage=done` 前每条偏离必须有 `disposition`（`fixed` 或 `acknowledged` + `by` 记名）。只写不处置等于没写：实测里 `@InternalApi` 按 FS 该加却被静默省略，记一句"时间不够"就收工了 |
@@ -117,3 +118,34 @@ node scripts/harness-cli.mjs resume . <slug>
 - CI：`scripts/ci-verify.mjs`（最终裁决）、`harness-cli resume`（推进前）
 
 两边口径必须一致（§7）。改判据只改 `verify.mjs`，不要在 hook 或 CI 里各写一份。
+
+## todos[]
+
+| 字段 | 等级 | 判据出处 |
+|---|---|---|
+| `id` / `status` | 判据 | 完成态必须有 id（否则证据日志无法命名）；`status` 必须是 `pending/doing/completed/done` 之一——拼错的枚举会被当成"未完成"静默跳过 |
+| `verify` | 判据 | `checkVerify()` — 必须是 `{log_path}` 对象；日志存在、`exit_code=0`、本地口径还判新鲜度 |
+| `audit` | 判据 | `validateTodos()` — 四项齐填，`tests` 允许 `deferred`（由该栈统一验证 TODO 收口） |
+| `ooda_stage` | 判据 | `checkOoda()` — 完成态必须走到 `audit` |
+| `kind` | 判据 | `decision` 走 blocker 齐全性、免审计四项；`regression` 走红灯日志（`checkRedLog()`） |
+| `acceptance` | **判据** | `checkTaskTraceability()` — 仅在 `meta.acceptance_required` 为 `true` 时生效。**逐字取自 WBS「验收标准」列**，不按实现重写；占位符（`<待填>`/`TODO`/`—`）按缺写处理。机器只判"有没有写"，判不了"写得对不对"——后者归 CR §0 的 A1 行 |
+| `acceptance_waived` | **判据** | 同上。写一句为什么定不出验收（探索性改动），即放行；这句话会被 CR 读到，所以它是一句可评审的声明，不是免死金牌 |
+| `files` / `required_skills` | 索引 | 新鲜度比对与 skill 加载核对用；`resume` 会打印 |
+
+## 版本高于本工具时，各命令怎么办
+
+`schema_version` 高于工具已知版本时，工具**读不懂**这份 state。读不懂有两种处理方式，
+一种对一种错——错的不是崩溃，是**把崩溃和假装没事混为一谈**：
+
+| 路径 | 行为 | 为什么 |
+|---|---|---|
+| `guard_state` | 拦，`exit 2` | 判定侧不能给出"通过"结论 |
+| `ci-verify` | `[schema]` problem，`exit 1` | 同上，CI 口径只认 git 事实 |
+| `review-packet <slug>` | `die(64)`，说清原因 | 出一份缺项的评审包比拒绝更危险 |
+| `review-packet`（无 slug） | 该任务标 `✗` 并计入 `pending`，`exit 1` | 静默跳过一个任务，人看到的是"看起来完整"的清单 |
+| `resume <slug>` | **降级为只读摘要**：列已记录的 stage 与未完成 TODO，明说"不能作为推进依据"，`exit 3` | 拒绝查看会让人失去定位能力；但降级输出不能带"下一阶段"这类推进建议 |
+| `resume <slug> --decide/--resolve` | `die(64)`，拒绝写回 | 读不懂字段就写回会丢数据；静默丢弃人拍的板比拒绝更坏 |
+| `session_start` | 只松散读 `meta.task`，不受影响 | 它不做判定 |
+
+一句话：**版本号的职责是让读不懂的人闭嘴，不是让它崩溃，更不是让它假装读懂了。**
+判定侧保持 fail-closed，读取侧降级为"能看不能推"，两者不是同一个开关。

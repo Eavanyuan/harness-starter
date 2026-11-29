@@ -37,6 +37,10 @@ ok=0
 node -e 'const s=require("./.ai/tasks/selftest-ok/state.json");process.exit(s.meta.task==="selftest-ok"&&s.stage==="rs"&&s.meta.flow_tier==="M"?0:1)' || ok=$?
 check "state.json 合法且字段正确（起始阶段在链上=rs）" 0 "$ok"
 
+# schema v2：新任务必须自带 acceptance_required=true，否则新任务从一开始就豁免了新判据。
+node -e 'const s=require("./.ai/tasks/selftest-ok/state.json");process.exit(s.meta.schema_version===2&&s.meta.acceptance_required===true?0:1)' || ok=$?
+check "新档写 schema_version=2 且 acceptance_required=true" 0 "$ok"
+
 echo "== 2. 重复初始化 → 不覆盖 =="
 bash "$HERE/scripts/init-harness.sh" selftest-ok M >/dev/null 2>&1
 check "已存在时 exit 0 不覆盖" 0 "$?"

@@ -24,6 +24,7 @@
 | R1 | 编排在 service 不在 resource | `<skill 里的查法>` | ✅ / 🔴 / 未命中 |
 | R2 | 入参在边界校验 | | |
 | ... | 按 skill 实际规则填 | | |
+| A1 | 每条 `acceptance` 有对应 verify 证据（不是"代码看起来对"） | 对照 `state.todos[].acceptance` 与 `.ai/verify/*.log` | |
 
 ## 1 改动摘要
 

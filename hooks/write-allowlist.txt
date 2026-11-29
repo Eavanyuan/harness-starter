@@ -48,3 +48,15 @@ hooks/guard_syntax.mjs | 批1 R10 新建结构化写入哨兵（yml 缩进事故
 hooks/hooks.manifest.json | 批1 R10 接线 guard_syntax 进 PreToolUse | 2026-12-29 | 2026-11-29
 harness.config.json | 批1 R10 新增 gates.syntaxGuard；批1 R1 新增 worktrees | 2026-12-29 | 2026-11-29
 package.json | 批1 注册 guard-syntax / worktree 两套自测进 gate | 2026-12-29 | 2026-11-29
+
+# 2026-11-29 移植批（drill → 本仓；用户会话中「修改内容要合并到 harness-starter 提交到远程 github」授权）。
+# 由 agent 代写，仅本批一次性例外，不构成先例。上面 38-44 行是人在另一份副本（harness-drill）
+# 登记后转抄的，其中第 43 行 `scripts/harness-cli.mjs` 在本仓并不成立——本仓 CLI 已模块化，
+# T1 的真实落点是 scripts/lib/cli/{resume,review-packet}.mjs，所以这里补真实路径：
+harness.config.json | 移植：scripts/** 纳入 protected，note 补「判定器脚本不是业务脚本」 | 2026-12-29 | 2026-11-29
+hooks/guard_write.mjs | 移植：protected 注释补「判定器脚本」一词 | 2026-12-29 | 2026-11-29
+scripts/init-harness.sh | 移植：新档写 schema_version=2 且 acceptance_required=true | 2026-12-29 | 2026-11-29
+scripts/ci-verify.mjs | 移植：deferred 测试无 V* 收口时出「证据止于编译」notice | 2026-12-29 | 2026-11-29
+scripts/lib/cli/resume.mjs | 移植 T1：高于工具的 schema 降级为只读摘要（本仓 CLI 模块化后的真实落点） | 2026-12-29 | 2026-11-29
+scripts/lib/cli/review-packet.mjs | 移植 T1：读不懂的任务标 ✗ 并计入 pending（不再静默跳过） | 2026-12-29 | 2026-11-29
+scripts/lib/cli/close.mjs | 移植 T2 连带：close 自造的 CLOSE-GATE 叶子补 acceptance，否则新任务一收尾就被自己的门禁判红 | 2026-12-29 | 2026-11-29

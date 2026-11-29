@@ -1,7 +1,9 @@
 {
   "meta": {
-    "schema_version": 1,
+    "schema_version": 2,
     "task": "example-feature",
+    "task_type": "feature",
+    "acceptance_required": true,
     "created_at": "2026-10-29T10:00:00Z",
     "flow_tier": "M",
     "risk_tier": "MEDIUM",
@@ -75,6 +77,7 @@
       "stack": "backend",
       "status": "completed",
       "text": "新增筛选参数解析与校验",
+      "acceptance": "参数为空返回全量；多值按 AND 组合；非法枚举返回 400 且 message 含字段名",
       "ooda_stage": "audit",
       "files": [
         "backend/src/main/java/demo/FilterParam.java"

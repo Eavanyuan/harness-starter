@@ -11,7 +11,10 @@ tools: Read, Grep, Glob, Edit, Write, Bash
 
 流程：
 1) 加载技能：跑 `node scripts/resolve-skills.mjs --diff`，按输出读完每个命中 skill 及其 `references/`，并完成各自 `## Stage 0`；再核对 TODO 的 `required_skills` 已全部加载。**任一 Stage 0 未逐项完成，不得进入第 3 步**；
-2) 读 FS / ADR / 矩阵中与本 TODO 相关的节，作为实现契约；
+2) 读 FS / ADR / 矩阵中与本 TODO 相关的节，作为实现契约；同时读该 TODO 的 `acceptance`
+   （逐字取自 WBS 验收标准列）——**它是"做完"的定义，不是 FS 的摘要**。实现完对不上，
+   要么代码不对，要么当初那条验收标准不对；后者走 `deviations` 记明何时、为何改窄，
+   不许悄悄按实现改写它；
 3) 逐文件精确编辑，禁止用脚本批量改（codemod 需 dry-run diff 人审 + 编译 + 定向测试全绿）；
 4) 同次任务内同步单元测试，改源码必补对应测试；
 5) 完成后跑定向验证，原始输出写入 `.ai/verify/<todo-id>.log`，再填审计四项；

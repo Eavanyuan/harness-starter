@@ -569,6 +569,64 @@ node -e '
 ' "$TMP/sfold-ok.json"
 check "M 档 review→done 无具名豁免 → 仍拦跳阶" 2 "$(run_state "$TMP/sfold-ok.json")"
 
+echo "== 42. 验收标准入 state（schema v2）—— 拦 doing，不拦 pending =="
+# 这一组同时守两件事：新任务必须带 acceptance；存量 v1 任务不许被追溯判红。
+# 后者是全套测试里最重要的一条——升级不该让全部历史任务和它们的夹具集体转红。
+cat > "$TMP/acc-doing.json" <<'EOF'
+{"meta":{"task":"demo","schema_version":2,"acceptance_required":true},"stage":"impl",
+ "todos":[{"id":"T1","status":"doing","ooda_stage":"observe","files":[],"audit":{},"verify":null}]}
+EOF
+check "v2 进 doing 无 acceptance → 拦" 2 "$(run_state "$TMP/acc-doing.json")"
+grep -q "acceptance" "$ERR" && r=0 || r=1
+check "拦截信息点名 acceptance" 0 "$r"
+grep -q "WBS" "$ERR" && r=0 || r=1
+check "拦截信息指明取自 WBS 验收标准列" 0 "$r"
+
+# 同一份 state 加一句话就放行：门禁的解法必须是一行可执行的修改，不是一场整改。
+cat > "$TMP/acc-doing.json" <<'EOF'
+{"meta":{"task":"demo","schema_version":2,"acceptance_required":true},"stage":"impl",
+ "todos":[{"id":"T1","status":"doing","ooda_stage":"observe","files":[],"audit":{},"verify":null,
+  "acceptance":"筛选为空返回全量；多值按 AND 组合"}]}
+EOF
+check "补上 acceptance → 放行" 0 "$(run_state "$TMP/acc-doing.json")"
+
+# pending 免检：那正是写 acceptance 的位置，拦它等于让人不敢记进度（同 #32 的教训）。
+cat > "$TMP/acc-pending.json" <<'EOF'
+{"meta":{"task":"demo","schema_version":2,"acceptance_required":true},"stage":"impl",
+ "todos":[{"id":"T1","status":"pending","ooda_stage":"observe","files":[],"audit":{},"verify":null}]}
+EOF
+check "v2 pending 无 acceptance → 放行" 0 "$(run_state "$TMP/acc-pending.json")"
+
+# 占位符等于没写：<待填> / TODO 这类必须先拦，否则整条判据只是形式。
+cat > "$TMP/acc-placeholder.json" <<'EOF'
+{"meta":{"task":"demo","schema_version":2,"acceptance_required":true},"stage":"impl",
+ "todos":[{"id":"T1","status":"doing","ooda_stage":"observe","files":[],"audit":{},"verify":null,
+  "acceptance":"<待填>"}]}
+EOF
+check "acceptance 是占位符 → 拦" 2 "$(run_state "$TMP/acc-placeholder.json")"
+
+# 豁免通道（H6：新拦截必须同时给出合法绕过，否则第一次误报就会被整体关掉）。
+cat > "$TMP/acc-waived.json" <<'EOF'
+{"meta":{"task":"demo","schema_version":2,"acceptance_required":true},"stage":"impl",
+ "todos":[{"id":"T1","status":"doing","ooda_stage":"observe","files":[],"audit":{},"verify":null,
+  "acceptance_waived":"探索：先确认 A 能否替换，验收在结论出来后补"}]}
+EOF
+check "写了 acceptance_waived → 放行" 0 "$(run_state "$TMP/acc-waived.json")"
+
+# 决策包没有"验收标准"这回事（它已经在 #12 用 blocker 全 resolved 判完成）。
+cat > "$TMP/acc-decision.json" <<'EOF'
+{"meta":{"task":"demo","schema_version":2,"acceptance_required":true},"stage":"impl",
+ "todos":[{"id":"D1","kind":"decision","status":"doing","ooda_stage":"observe","files":[],"audit":{},"verify":null}]}
+EOF
+check "decision 类 TODO 免检" 0 "$(run_state "$TMP/acc-decision.json")"
+
+# 存量回归：v1 任务迁移后 acceptance_required=false，一个历史 TODO 都不该被翻旧账。
+cat > "$TMP/acc-legacy.json" <<'EOF'
+{"meta":{"task":"demo","schema_version":1},"stage":"impl",
+ "todos":[{"id":"T1","status":"doing","ooda_stage":"observe","files":[],"audit":{},"verify":null}]}
+EOF
+check "v1 存量任务无 acceptance → 放行（不追溯）" 0 "$(run_state "$TMP/acc-legacy.json")"
+
 echo
 printf "结果：%d 通过，%d 失败\n" "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

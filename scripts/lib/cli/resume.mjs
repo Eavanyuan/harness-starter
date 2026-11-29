@@ -32,6 +32,7 @@ import {
   stageGate,
   artifactIndex,
   STAGE_NEXT,
+  SCHEMA_VERSION,
   formatFailures,
 } from '../../../hooks/lib/verify.mjs';
 import {
@@ -73,7 +74,44 @@ export function cmdResume(target, slug, opts) {
   } catch (e) {
     die(`${statePath} 不是合法 JSON：${e.message}（先修文件，resume 不会替你重写）`, 64);
   }
-  state = migrate(state).state;
+  let mig;
+  try {
+    mig = migrate(state);
+  } catch (e) {
+    // 版本读不懂 ≠ 进度没有了。
+    //
+    // 判定侧保持 fail-closed 是对的（guard_state 拦、ci-verify 判 problem），但
+    // 「拒绝判通过」和「拒绝查看」是两件事：让人连进度都看不到，只会把用户推去手改 state，
+    // 而手改 state 恰恰是这套门禁最不想看到的动作。所以这里降级成只读摘要。
+    //
+    // 三条约束，少一条这个降级就会变成新的失效点：
+    //   1) 不打印 STAGE_NEXT —— 那是推进建议，此刻唯一正确的建议是"先升级工具"；
+    //   2) 带写回参数时直接拒绝 —— 读不懂字段就写回会丢数据，静默丢弃人拍的板比拒绝更坏；
+    //   3) 退出码 3 —— 沿用本命令既有的 `pending ? 3 : 0` 语义（"有东西要人处理"），
+    //      退 0 会让脚本化调用以为一切正常。
+    const rawMeta = state && typeof state.meta === 'object' && state.meta ? state.meta : {};
+    const v = rawMeta.schema_version === undefined || rawMeta.schema_version === null ? 0 : rawMeta.schema_version;
+    const wantsWrite =
+      (opts.decide || []).length || (opts.resolve || []).length || opts.from || opts.acceptSuggested || opts.advance;
+    if (wantsWrite) {
+      die(
+        `state 是 schema v${v}，本工具只认到 v${SCHEMA_VERSION}：读不懂字段就写回会丢数据 —— 不要在这份 state 上记结论或推进阶段（先升级 harness）`,
+        64
+      );
+    }
+    const todos = Array.isArray(state.todos) ? state.todos : [];
+    const open = todos.filter((t) => t && t.status !== 'completed' && t.status !== 'done');
+    const openBlockers = (Array.isArray(state.blockers) ? state.blockers : []).filter((b) => b && !b.resolved);
+    console.log(`[harness] resume ${slug}`);
+    console.log(`  ! 这份 state 是 schema v${v}，本工具只认到 v${SCHEMA_VERSION} —— 只列已记录内容，不能作为推进依据`);
+    console.log(`  stage  ${state.stage || '?'}（记录值，可能不完整）  ·  ${todos.length} 个 TODO（未完成 ${open.length}）`);
+    if (open.length) console.log(`  未完成：${open.map((t) => t.id || '(无 id)').join(', ')}`);
+    // blocker 只计数不展开：字段口径可能已经变了，逐条打印会给人"我读懂了"的错觉。
+    if (openBlockers.length) console.log(`  未决 blocker ${openBlockers.length}（仅计数，不展开：字段口径可能已变）`);
+    console.log('  → 升级 harness 后重跑 resume；在此之前不要按这份进度推进');
+    return 3;
+  }
+  state = mig.state;
 
   const blockers = state.blockers || [];
   /** 决策单路径：固定放在任务目录里，与 state.json 同级、一起入库。 */
