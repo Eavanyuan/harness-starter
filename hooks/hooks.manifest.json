@@ -13,7 +13,8 @@
         "matcher": "Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           { "script": "hooks/guard_state.mjs", "timeout": 10 },
-          { "script": "hooks/guard_write.mjs", "timeout": 5 }
+          { "script": "hooks/guard_write.mjs", "timeout": 5 },
+          { "script": "hooks/guard_syntax.mjs", "timeout": 5 }
         ]
       },
       {

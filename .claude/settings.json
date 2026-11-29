@@ -24,6 +24,11 @@
             "type": "command",
             "command": "node hooks/guard_write.mjs",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "node hooks/guard_syntax.mjs",
+            "timeout": 5
           }
         ]
       },

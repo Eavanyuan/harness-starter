@@ -275,6 +275,17 @@
       "stateGlob": ".ai/tasks/*/state.json",
       "evidenceGlob": ".ai/verify/**"
     },
+    "syntaxGuard": {
+      "enabled": true,
+      "blockOn": [
+        "json-parse",
+        "yaml-tab"
+      ],
+      "warnOn": [
+        "indent-shift"
+      ],
+      "note": "结构化写入哨兵（hooks/guard_syntax.mjs，方案 R10）。blockOn 是能判死的两类：JSON 严格解析、YAML 用 tab 缩进（规范禁止）。warnOn 是只告警的：只有缩进变、内容没变——那正是 Edit 宽松匹配改到相邻块的指纹，但整体重排也可能合法，所以不拦。**明确边界**：零依赖下做不了 YAML 解析，这里不做缩进层级、键重复、TOML/XML 语义；半吊子解析器的误拦率高于它的价值。"
+    },
     "extraSourceGlobs": [
       "hooks/**/*.{mjs,sh}",
       "scripts/**/*.{mjs,sh}",
@@ -282,6 +293,13 @@
     ],
     "staleTaskDays": 3,
     "retroCheckFromDate": "2026-11-11"
+  },
+  "worktrees": {
+    "enabled": true,
+    "root": "../.worktrees",
+    "branchPrefix": "task/",
+    "stateGlob": ".ai/tasks/*/state.json",
+    "note": "一任务一工作树（方案 R1，scripts/lib/cli/worktree.mjs）。为什么是顶层而不是 projects[] 里：同一仓库常有两三个 project id 共用 dir（TDasset 的 backend 与 frontend 都指 ../TDasset），按 project 建树会让同一分支被签出两次，git 直接拒绝。所以按**仓库目录**去重，树名取目录 basename：<root>/<task>-<basename>。收益不止隔离：脏工作区不再污染证据新鲜度、commit 永远可解析、stash 这个动作从流程里消失（复盘 50 分钟自伤有一半在这里）。"
   },
   "projects": [
     {

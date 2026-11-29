@@ -40,6 +40,15 @@
               ],
               "enabled": true,
               "timeoutMs": 5000
+            },
+            {
+              "type": "process",
+              "command": "node",
+              "args": [
+                "hooks/guard_syntax.mjs"
+              ],
+              "enabled": true,
+              "timeoutMs": 5000
             }
           ]
         },

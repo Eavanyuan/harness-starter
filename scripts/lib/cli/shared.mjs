@@ -50,6 +50,12 @@ export function usage() {
 
   node scripts/harness-cli.mjs runtime <target> --spawn_agents yes|no --shell yes|no --ask_user yes|no [--reset] [--by <名字>]
 
+  node scripts/harness-cli.mjs worktree <ensure|status|drop|list> [<task>] [--project <id>] [--root <dir>] [--dry-run] [--json] [--force]
+      一任务一工作树（方案 R1）：把任务内的验证与提交关进独立工作树，
+      脏工作区、commit=unknown、跨栈证据误伤、stash 事故一起消失。
+      ensure 幂等（分支已存在就挂上去，不强建）；status 列越界改动（退出码 1 = 需要你看一眼，
+      3 = 树还没建）；drop 只删自己算得出名字的那条，分支一律保留。
+
   node scripts/harness-cli.mjs close <target> <slug> [--by <名字>]
       任务一键收尾：自动补 gate TODO → bootstrap(impl) 跑全量 gate（verify-run --task 包装，
       日志带归属头）→ 绿则翻 done 并记 ci/retro；红则状态还原并指路日志。

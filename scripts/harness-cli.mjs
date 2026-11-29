@@ -20,14 +20,15 @@ import { cmdAbandon } from './lib/cli/abandon.mjs';
 import { cmdReviewPacket } from './lib/cli/review-packet.mjs';
 import { cmdRuntime } from './lib/cli/runtime.mjs';
 import { cmdClose } from './lib/cli/close.mjs';
+import { cmdWorktree } from './lib/cli/worktree.mjs';
 import { cmdFeishu, IntakeError } from './feishu-intake.mjs';
 
 const args = process.argv.slice(2);
 const cmd = args[0];
 // 每个动词显式声明自己接受的 flag：拼错/不支持的 flag 直接 usage，
 // 不能让它被当成 positional 静默吞掉（--stack-dir svc-a 就曾这样把目录当参数丢掉）。
-const VALUE_FLAGS = { analyze: ['--out', '--max-edges'], init: ['--agents', '--stack-dir'], resume: ['--by', '--from', '--except', '--ack-strikes'], verify: ['--mode', '--file'], abandon: ['--reason', '--by'], runtime: ['--spawn_agents', '--shell', '--ask_user', '--by'], close: ['--by'], feishu: ['--confirm', '--by', '--slug', '--tier', '--baseline'] };
-const BOOL_FLAGS = { detect: ['--json'], analyze: ['--in-project', '--full-edges'], init: ['--dry-run'], remove: ['--dry-run', '--yes', '--force'], resume: ['--advance', '--accept-suggested'], 'review-packet': ['--first'], verify: ['--json'], runtime: ['--reset'] };
+const VALUE_FLAGS = { analyze: ['--out', '--max-edges'], init: ['--agents', '--stack-dir'], resume: ['--by', '--from', '--except', '--ack-strikes'], verify: ['--mode', '--file'], abandon: ['--reason', '--by'], runtime: ['--spawn_agents', '--shell', '--ask_user', '--by'], close: ['--by'], worktree: ['--project', '--root'], feishu: ['--confirm', '--by', '--slug', '--tier', '--baseline'] };
+const BOOL_FLAGS = { detect: ['--json'], analyze: ['--in-project', '--full-edges'], init: ['--dry-run'], remove: ['--dry-run', '--yes', '--force'], resume: ['--advance', '--accept-suggested'], 'review-packet': ['--first'], verify: ['--json'], runtime: ['--reset'], worktree: ['--dry-run', '--json', '--force'] };
 const valueFlags = new Set(VALUE_FLAGS[cmd] || []);
 const boolFlags = new Set(BOOL_FLAGS[cmd] || []);
 const flags = new Set();
@@ -125,6 +126,20 @@ switch (cmd) {
         shell: values['--shell'] || '',
         ask_user: values['--ask_user'] || '',
       }, { reset: flags.has('--reset'), by: (values['--by'] || '').trim() })
+    );
+    break;
+  }
+  case 'worktree': {
+    // R1：一任务一工作树。target 固定取当前目录——这条命令在任务开头与收尾各跑一次，
+    // 每多打一个路径参数，就多一次"跑错仓库"的机会（而它删的是树）。
+    process.exit(
+      cmdWorktree(safeTarget('.', true), positional[0] || '', positional[1] || '', {
+        project: values['--project'] || '',
+        root: values['--root'] || '',
+        dryRun: flags.has('--dry-run'),
+        json: flags.has('--json'),
+        force: flags.has('--force'),
+      })
     );
     break;
   }

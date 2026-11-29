@@ -35,3 +35,9 @@ package.json | task-loop 三套件与 doctor-gates 注册进 gate（用户授权
 hooks/lib/shell.mjs | 0396bdb 新建 + 4255483 R1/R2：shell 词法判定层（读/写/递归/token 判定） | 2026-11-25 | 2026-11-11
 hooks/lib/path_guards.mjs | 0396bdb 新建：Write 与 Bash 写目标共用的路径分类函数 | 2026-11-25 | 2026-11-11
 hooks/lib/glob.mjs | 0396bdb 新建：glob 四份实现收敛为单一源 | 2026-11-25 | 2026-11-11
+# 2026-11-29 批 1（方案 R10 + R1，docs/plans/2026-11-29-loop-overhead-reduction.md，
+# 用户会话中「按批 1 开工」授权）：
+hooks/guard_syntax.mjs | 批1 R10 新建结构化写入哨兵（yml 缩进事故的机械化拦截） | 2026-12-29 | 2026-11-29
+hooks/hooks.manifest.json | 批1 R10 接线 guard_syntax 进 PreToolUse | 2026-12-29 | 2026-11-29
+harness.config.json | 批1 R10 新增 gates.syntaxGuard；批1 R1 新增 worktrees | 2026-12-29 | 2026-11-29
+package.json | 批1 注册 guard-syntax / worktree 两套自测进 gate | 2026-12-29 | 2026-11-29
