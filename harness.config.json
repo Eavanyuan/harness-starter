@@ -276,6 +276,12 @@
       "stateGlob": ".ai/tasks/*/state.json",
       "evidenceGlob": ".ai/verify/**"
     },
+    "testSelection": {
+      "maxClasses": 40,
+      "maxCases": 1500,
+      "onCap": "sample",
+      "note": "测试选择上限（scripts/test-select.mjs，方案 R3）。超限按 changed-files 的 hash 做**确定性**抽样——随机抽样会把证据变成一次性的，重跑结果不同就没人信它。上限的意义不是省时间，是让'我到底跑了什么'可复述：368 个类的一轮 9 分钟，跑三次也没人能说出哪里被验证过。projects[].smoke 可选：配了就用它做 L0 冒烟；没配就找一个 @SpringBootTest 类当 context-load 代理；再没有就退成 lint 并在输出里明写'这不等于验证过启动'。"
+    },
     "syntaxGuard": {
       "enabled": true,
       "blockOn": [

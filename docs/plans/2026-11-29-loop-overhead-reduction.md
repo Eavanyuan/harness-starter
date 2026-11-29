@@ -368,3 +368,32 @@ node scripts/harness-cli.mjs state fmt         # 键序白名单 + 2 空格 + to
 
 - `hooks/lib/write_tools.mjs:49,58` 的 `String.replace(oldStr, newStr)` 会把 `newStr` 里的 `$&`/`$'` 当替换模式解释——含 `$` 的代码改动，prospective 内容与实际落盘可能不一致。改成 `() => newStr` 即可，但属批 3 的 verify 改动范围。
 - `.github/workflows/quality-gate.yml` 未加两个新套件（方案约定不动 CI 侧），本地 gate 已覆盖。
+
+### 批 2（R3 + R9）— 2026-11-29 已落地
+
+| 文件 | 动作 |
+|---|---|
+| `scripts/test-select.mjs` | 新建，L0/L1/L2 三级选择 + 确定性抽样 |
+| `scripts/known-issues.mjs` | 新建，list / match / add / hit / stats |
+| `.ai/known-env-issues.json` | 新建，登记处（1 条待补指纹 + 3 条 backlog） |
+| `harness.config.json` | 新增 `gates.testSelection`（maxClasses 40 / maxCases 1500） |
+| `test/test-select.test.sh` | 新建，34 例 |
+| `test/known-issues.test.sh` | 新建，32 例 |
+| `package.json` | 两套自测注册并接进 `gate:serial` |
+
+**三处对原方案的修正**：
+
+1. **签名变更不自动升 L2**。原方案写"签名变更 → L2 全量"，但 Java 与 TS 的调用断裂在编译期就红（`lint` / `test-compile` 比跑全量便宜两个数量级）。自动升 L2 等于把复盘的 9 分钟换个名义请回来。改为：检测到签名变更只给提示，`--full` 才全量。
+2. **项目边界按"模块根"而非 srcGlob 前缀**。第一版用 srcGlob 的字面前缀当边界，把 `src/main/resources` 一并裁掉——而 `application.yml` 恰恰是最容易把应用改崩的文件，"改配置 → L0"这条主路径直接走不到（被单测抓出来的）。
+3. **R9 不接 `verify.mjs`（改到批 3）**。本轮只交付登记处与判定命令；把 `known` 结论接进门禁判定会动 verify 链路，与批 3 的 state/证据同批做更安全。为防止登记处变成许愿池，加了两条约束：`error_sig` 为空的条目不参与匹配（`list` 单列催补）；凑不出可判定症状的进 `backlog`，每次 `list` 都被看见。
+
+**实测（真实仓，复盘原场景）**：
+
+| 改动 | 改造前 | 现在 |
+|---|---|---|
+| `TDAConfig.java`（配置类） | 368 个类 / 约 1.17 万用例 / 9 分钟 | **L0**，编译一次 |
+| `application.yml` | 同上 | **L0** |
+| `FooService.java`（service 层） | 引用闭包 | L1，只挑直接引用的测试类，上限 40 |
+| 脏工作区 167 个无关改动 | 全部混进"改动清单" | 全部丢弃并报数 |
+
+**新发现（需你定）**：TDasset 全仓 **0 个 `@SpringBootTest`**，所以 L0 的启动冒烟没有代理可用，目前只能退成 `mvn validate` 并在输出里明写"这不等于验证过启动"。要让 L0 真正成立，二选一：在 `projects[]` 配 `smoke` 命令，或在 TDasset 补一个 context-load 测试。这是仓库层的缺口，不是工具的缺口。

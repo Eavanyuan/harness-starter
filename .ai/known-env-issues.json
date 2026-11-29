@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "note": "跨任务的已知环境问题登记处（方案 R9，scripts/known-issues.mjs）。判据是「测试名 + 错误签名」两个字段：只有测试名会把同一个用例的新失败误判成已知，所以 error_sig 为 null 的条目**不参与匹配**，list 会把它们单列出来催补。backlog 放那些还凑不出可判定症状的问题——把它们塞进 issues 会让登记处变成许愿池。这里是 harness 侧挂的服务项目问题，用 project 字段区分，不写进产品仓。",
+  "issues": [
+    {
+      "id": "ENV-001",
+      "project": "backend",
+      "test": "TransactionTest",
+      "error_sig": null,
+      "verdict": "order_dependent",
+      "status": "open",
+      "first_seen": "2026-11-29",
+      "evidence": null,
+      "hits": 0,
+      "last_hit": null
+    }
+  ],
+  "backlog": [
+    {
+      "symptom": "TDengine 许可证过期导致测试启动失败",
+      "project": "backend",
+      "why_not_registered": "不是某个用例的失败，是先于用例的启动问题。先确认它在日志里稳定出现的那一行（异常类 + 消息），才能当签名用。"
+    },
+    {
+      "symptom": "JaCoCo 在 JDK 23 下刷屏",
+      "project": "backend",
+      "why_not_registered": "属于构建噪声而非失败，不影响 exit_code。归到仓库层修（钉 JDK 或升 jacoco），不适合做登记项。"
+    },
+    {
+      "symptom": "某个用例结果与运行顺序相关（除 TransactionTest 外）",
+      "project": "backend",
+      "why_not_registered": "复盘时未定位到具体用例名。下次复现时先抓用例名 + 错误签名，再 add。"
+    }
+  ]
+}

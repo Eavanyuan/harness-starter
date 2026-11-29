@@ -49,6 +49,11 @@ hooks/hooks.manifest.json | 批1 R10 接线 guard_syntax 进 PreToolUse | 2026-1
 harness.config.json | 批1 R10 新增 gates.syntaxGuard；批1 R1 新增 worktrees | 2026-12-29 | 2026-11-29
 package.json | 批1 注册 guard-syntax / worktree 两套自测进 gate | 2026-12-29 | 2026-11-29
 
+# 2026-11-29 批 2（方案 R3 + R9，docs/plans/2026-11-29-loop-overhead-reduction.md，
+# 用户会话中「开始」授权）：
+harness.config.json | 批2 R3 新增 gates.testSelection；projects[].smoke 说明 | 2026-12-29 | 2026-11-29
+package.json | 批2 注册 test-select / known-issues 两套自测进 gate | 2026-12-29 | 2026-11-29
+
 # 2026-11-29 移植批（drill → 本仓；用户会话中「修改内容要合并到 harness-starter 提交到远程 github」授权）。
 # 由 agent 代写，仅本批一次性例外，不构成先例。上面 38-44 行是人在另一份副本（harness-drill）
 # 登记后转抄的，其中第 43 行 `scripts/harness-cli.mjs` 在本仓并不成立——本仓 CLI 已模块化，
