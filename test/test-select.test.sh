@@ -54,7 +54,11 @@ cat > "$ROOT/harness.config.json" <<'EOF'
     { "id": "be", "dir": "../repo", "srcGlob": "mod/src/main/java/**/*.java",
       "lint": "echo LINT", "test": "echo TESTALL", "testOne": "echo ONETEST <name>" },
     { "id": "fe", "dir": "../repo", "srcGlob": "web/src/**/*.{ts,vue}",
-      "test": "echo FETEST", "testOne": "echo FE <file>" }
+      "test": "echo FETEST", "testOne": "echo FE <file>" },
+    { "id": "be2", "dir": "../repo", "srcGlob": "mod/src/main/java/**/*.java",
+      "lint": "echo LINT", "testOne": "echo ONETEST <name>", "smoke": "echo SMOKE <name>" },
+    { "id": "be3", "dir": "../repo", "srcGlob": "mod/src/main/java/**/*.java",
+      "lint": "echo LINT", "smoke": "echo FIXED" }
   ]
 }
 EOF
@@ -132,7 +136,21 @@ check "仍然明写不等于验证过启动" "yes" "$(has x "$OUT" '不等于验
 rm "$REPO/mod/src/test/java/demo/IntegrationOnlyTest.java" "$REPO/mod/src/test/java/demo/TestSupport.java"
 mv "$TMP/ctx.bak" "$REPO/mod/src/test/java/demo/ContextLoadsTest.java"
 
-echo "== 5. 行为改动 → 只挑直接引用的测试类 =="
+echo "== 5. smoke 占位符：环境包装与选类解耦 =="
+# 两种 smoke 形态：带 <name> 的只提供环境（类仍由仓库事实选），不带的是一条固定命令。
+OUT="$(ts --project be2 --json mod/src/main/resources/application.yml)"
+check "带 <name> 时用代理类填充" "echo SMOKE ContextLoadsTest" "$(echo "$OUT" | jq_get commands.0)"
+check "注明命令含环境包装" "yes" "$(has x "$OUT" '环境包装')"
+OUT="$(ts --project be3 --json mod/src/main/resources/application.yml)"
+check "不带 <name> 时原样执行" "echo FIXED" "$(echo "$OUT" | jq_get commands.0)"
+# 有包装但没有类可跑：不能拼出半条命令，只能退成编译并说明
+mv "$REPO/mod/src/test/java/demo/ContextLoadsTest.java" "$TMP/ctx.bak"
+OUT="$(ts --project be2 --json mod/src/main/resources/application.yml)"
+check "有包装但无类 → 退成 lint" "echo LINT" "$(echo "$OUT" | jq_get commands.0)"
+check "并说明为何退" "yes" "$(has x "$OUT" '不等于验证过启动')"
+mv "$TMP/ctx.bak" "$REPO/mod/src/test/java/demo/ContextLoadsTest.java"
+
+echo "== 6. 行为改动 → 只挑直接引用的测试类 =="
 OUT="$(ts --project be --json mod/src/main/java/demo/service/FooService.java)"
 check "level = L1" "L1" "$(echo "$OUT" | jq_get level)"
 check "候选只有 FooServiceTest" "1" "$(echo "$OUT" | jq_get candidates.length)"
@@ -140,19 +158,19 @@ check "选中类名正确" "yes" "$(has x "$OUT" 'FooServiceTest')"
 check "命令用 testOne 的 <name> 占位符" "yes" "$(has x "$OUT" 'echo ONETEST FooServiceTest')"
 check "不把无关测试拉进来" "no" "$(has x "$OUT" 'UnrelatedTest')"
 
-echo "== 6. 超上限（5 个引用类，maxClasses=3）→ 抽样并留痕 =="
+echo "== 7. 超上限（5 个引用类，maxClasses=3）→ 抽样并留痕 =="
 OUT="$(ts --project be --json mod/src/main/java/demo/util/Helper.java)"
 check "候选 5 个" "5" "$(echo "$OUT" | jq_get candidates.length)"
 check "选中 3 个" "3" "$(echo "$OUT" | jq_get selected.length)"
 check "capped = true" "true" "$(echo "$OUT" | jq_get capped)"
 check "证据头写明 capped 3/5" "yes" "$(has x "$OUT" 'capped 3/5')"
 
-echo "== 7. 抽样可复现：同一批改动两次跑出同一组 =="
+echo "== 8. 抽样可复现：同一批改动两次跑出同一组 =="
 A="$(ts --project be --json mod/src/main/java/demo/util/Helper.java | jq_get selected)"
 B="$(ts --project be --json mod/src/main/java/demo/util/Helper.java | jq_get selected)"
 check "两次结果一致" "$A" "$B"
 
-echo "== 8. 签名变更：提示但不自动升全量（编译期先红）=="
+echo "== 9. 签名变更：提示但不自动升全量（编译期先红）=="
 sed -i '' 's/public int add(int a, int b)/public long add(long a, long b)/' "$REPO/mod/src/main/java/demo/util/Calc.java" 2>/dev/null || \
   perl -pi -e 's/public int add\(int a, int b\)/public long add(long a, long b)/' "$REPO/mod/src/main/java/demo/util/Calc.java"
 OUT="$(ts --project be --json mod/src/main/java/demo/util/Calc.java)"
@@ -160,28 +178,28 @@ check "signatureChange = true" "true" "$(echo "$OUT" | jq_get signatureChange)"
 check "仍停在 L1" "L1" "$(echo "$OUT" | jq_get level)"
 check "给出 --full 的提示" "yes" "$(has x "$OUT" '\-\-full')"
 
-echo "== 9. --full 显式全量 =="
+echo "== 10. --full 显式全量 =="
 OUT="$(ts --project be --json --full mod/src/main/java/demo/util/Calc.java)"
 check "level = L2" "L2" "$(echo "$OUT" | jq_get level)"
 check "用全量命令" "echo TESTALL" "$(echo "$OUT" | jq_get commands.0)"
 
-echo "== 10. 前端：按命名找同名 spec =="
+echo "== 11. 前端：按命名找同名 spec =="
 OUT="$(ts --project fe --json web/src/components/Button.vue)"
 check "level = L1" "L1" "$(echo "$OUT" | jq_get level)"
 check "选中 Button.spec.ts" "yes" "$(has x "$OUT" 'Button.spec.ts')"
 check "不拉 Other.spec.ts" "no" "$(has x "$OUT" 'Other.spec.ts')"
 
-echo "== 11. 不属于本项目的改动被丢弃（脏工作区）=="
+echo "== 12. 不属于本项目的改动被丢弃（脏工作区）=="
 OUT="$(ts --project be --json mod/src/main/java/demo/service/FooService.java ../../unrelated/x.md)"
 check "level 仍是 L1" "L1" "$(echo "$OUT" | jq_get level)"
 check "丢弃计数 = 1" "1" "$(echo "$OUT" | jq_get droppedOutsideProject)"
 
-echo "== 12. 全是无关改动 → none，且说明原因 =="
+echo "== 13. 全是无关改动 → none，且说明原因 =="
 OUT="$(ts --project be --json ../../unrelated/x.md)"
 check "level = none" "none" "$(echo "$OUT" | jq_get level)"
 check "原因提到落在项目之外" "yes" "$(has x "$OUT" '项目之外')"
 
-echo "== 13. 参数错误一律 64（不猜你想跑什么）=="
+echo "== 14. 参数错误一律 64（不猜你想跑什么）=="
 RC=0; ts --project be >/dev/null 2>&1 || RC=$?
 check "缺文件也缺 --diff 退 64" 64 "$RC"
 RC=0; ts --diff >/dev/null 2>&1 || RC=$?
@@ -189,7 +207,7 @@ check "缺 --project 退 64" 64 "$RC"
 RC=0; ts --project nope --diff >/dev/null 2>&1 || RC=$?
 check "未知 project 退 64" 64 "$RC"
 
-echo "== 14. --diff 在干净树上给 none =="
+echo "== 15. --diff 在干净树上给 none =="
 # 上一条用例改过 Calc.java，先还原——否则测的是"改过东西的树"，不是空 diff。
 git -C "$REPO" checkout -- . 2>/dev/null
 OUT="$( ( cd "$ROOT" && node "$HERE/scripts/test-select.mjs" --project be --diff --json ) )"

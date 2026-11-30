@@ -371,16 +371,30 @@ if (droppedCount > 0) {
 
 if (level === 'L0') {
   const roots = javaTestRoots(l0);
-  const smoke = proj.smoke ? { command: proj.smoke, kind: 'configured' } : (() => {
-    const proxy = smokeProxy(roots);
-    return proxy ? { command: fillTemplate(proj.testOne, [proxy.cls]), kind: 'proxy', file: proxy.file, framework: proxy.framework } : null;
+  const proxy = smokeProxy(roots);
+  // smoke 有两种形态，差别在"类由谁定"：
+  //   不带 <name> → 一条固定命令（例如仓库里专门的启动测试），原样执行；
+  //   带 <name>   → 只提供**环境包装**（起 H2、备容器），跑哪个类仍由仓库事实选出。
+  // 后者才是常见需求：环境依赖该复用，类的选择不该被写死在配置里。
+  const smoke = (() => {
+    if (proj.smoke && !proj.smoke.includes('<name>')) {
+      return { command: proj.smoke, kind: 'configured' };
+    }
+    if (!proxy) return null;
+    if (proj.smoke) {
+      return { command: proj.smoke.replace('<name>', proxy.cls), kind: 'proxy-wrapped', file: proxy.file, framework: proxy.framework };
+    }
+    return { command: fillTemplate(proj.testOne, [proxy.cls]), kind: 'proxy', file: proxy.file, framework: proxy.framework };
   })();
   if (smoke) {
     plan.commands.push(smoke.command);
-    if (smoke.kind === 'proxy') {
+    if (smoke.kind === 'proxy' || smoke.kind === 'proxy-wrapped') {
       plan.notes.push(
         `启动冒烟用的是容器上下文代理（${smoke.file}，${smoke.framework}），不是真起服务；它的作用是"配置能被加载"，不是"服务能对外服务"`
       );
+      if (smoke.kind === 'proxy-wrapped') {
+        plan.notes.push('命令里带环境包装（projects[].smoke 的 <name> 模板）：测试依赖随命令起落，不需要人先备环境');
+      }
       if (smoke.framework === 'quarkus') {
         plan.notes.push('Quarkus 只在 @ConfigMapping / @ConfigProperty 声明的键缺失或类型不符时启动失败；**拼错但未声明的键只发 WARN**，这条冒烟拦不住——键名是否正确仍需对照 TDAConfig 这类映射类确认');
       }
@@ -389,7 +403,7 @@ if (level === 'L0') {
     }
   } else {
     if (proj.lint) plan.commands.push(proj.lint);
-    plan.notes.push('没有配置 smoke，也没找到会启动容器上下文的测试类（Quarkus @QuarkusTest / Spring @SpringBootTest，且未被 @Tag 排除）→ 退成编译。**这不等于验证过启动**，配置键是否被识别仍需人跑一次');
+    plan.notes.push('没有可用的 smoke（projects[].smoke 需要 <name> 时同样要有容器上下文测试类），也没找到会启动容器上下文的测试类（Quarkus @QuarkusTest / Spring @SpringBootTest，且未被 @Tag 排除）→ 退成编译。**这不等于验证过启动**，配置键是否被识别仍需人跑一次');
   }
 } else if (level === 'L1') {
   const roots = javaTestRoots([...l1, ...rest]);

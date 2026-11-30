@@ -425,3 +425,39 @@ node scripts/harness-cli.mjs state fmt         # 键序白名单 + 2 空格 + to
 另有一条**假绿陷阱**：不加 `-Dskip.tests=false` 时，构建会 `BUILD SUCCESS` 但一个用例都不跑（pom 里 `skip.tests` 默认 true）。我第一遍就是这么被它骗过的——这也是 R3 里"静默通过比失败更坏"的一个实例。
 
 **边界（写清，避免过度信任）**：Quarkus 只在 `@ConfigMapping` / `@ConfigProperty` 声明的键**缺失或类型不符**时启动失败；拼错但未声明的键只发 WARN。所以这条冒烟能覆盖"配置结构坏了"，覆盖不了"键名写错了没人用"——后者仍需对照 `TDAConfig` 这类映射类。工具已把这句话打进 `notes`。
+
+### 批 2 补：L0 冒烟落地为一条命令（`scripts/quarkus-h2-smoke.sh`）— 2026-11-30
+
+前一节说"L0 的真实代价是一次上下文启动"，但那条命令本身跑不起来（缺 `-am`、缺 H2）。这一节把它补成可直接执行的形态。
+
+**脚本做四件事，每条对应一个已经踩过的坑：**
+
+| 约束 | 坑 |
+|---|---|
+| 只关自己起的 H2 | 端口上已有服务就复用，退出时不动它——否则会杀掉别人/CI 的库 |
+| 零用例按失败处理 | `skip.tests` 默认 true 时 `BUILD SUCCESS` 但零用例；`@Tag` 被排除也一样。日志里没有 `-- in ` 行就当红 |
+| 只在选中 `@QuarkusTest` 时起库 | 同一脚本也给 `testOne` 用，L1 常挑到纯 Mockito 单测，为它们拉数据库既慢又让人困惑。判断不出类文件时按"需要"处理 |
+| 并发构建假红只重试一次 | 另一个进程在写同一个 `target/` 时，编译会以 `Failed to close ... PathTreeClassPathElement` / `Fatal error compiling` 崩掉。只对这一种签名、且只在一个用例都没跑到时重试 |
+
+**配置改动**（`projects[]` 中 TDasset backend 一条）：
+
+```
+test    : bash scripts/quarkus-h2-smoke.sh --repo ../TDasset --module tda-server
+testOne : bash scripts/quarkus-h2-smoke.sh --repo ../TDasset --module tda-server --test <name>
+smoke   : 同上（带 <name>）
+```
+
+`smoke` 的语义就此分为两种：**不带 `<name>`** 是一条固定命令（仓库里若有专门的启动测试就写它）；**带 `<name>`** 只提供环境包装，跑哪个类仍由 `test-select` 按仓库事实挑。后者才是这里的实际需求——环境该复用，选类不该写死在配置里。`test-select` 已按此实现，并有 5 条自测（`test/test-select.test.sh` §5）。
+
+**实测**（`tda-server/src/main/resources/application.yml`）：
+
+| 场景 | 结果 |
+|---|---|
+| L0 冒烟（`DataSourceBorrowValidationConfigTest`） | `Tests run: 1`，14.4s / 22.4s（两次），H2 起落后自动关闭 |
+| L1 选中纯单测（`MigrationTaskTest`） | 跳过 H2，`Tests run: 9`，0.7s |
+| 零用例（类名不存在） | 判失败（rc=1），不再当作通过 |
+| 并发构建撞车 | 识别签名后重试一次，第二次绿；真实失败不重试 |
+
+**自测**：`test/quarkus-h2-smoke.test.sh` 18 例，用假 `mvn` 喂受控输出，不依赖真实仓库与 maven——真跑一次 Quarkus 测试要 15–20 秒，不适合放进每次门禁。已注册进 `gate:serial`。
+
+**顺带发现（未改，需人定）**：`harness.config.json` 的 `projects[]` 里有**两个 `id: "backend"`**——TDasset 与 TDC 各一个。`--project backend` 只会命中第一个，TDC 那条实际上不可达；`doctor` 也没报。建议给 TDC 改成 `tdc-backend`，但这会改变现有用法（可能有人在脚本里依赖 `backend`），所以留给仓库主人决定。

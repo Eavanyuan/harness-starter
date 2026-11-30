@@ -313,8 +313,9 @@
       "dir": "../TDasset",
       "srcGlob": "tda-server/**/src/main/java/**/*.java",
       "lint": "cd ../TDasset && mvn -q -pl tda-server validate",
-      "test": "cd ../TDasset && mvn -pl tda-server test -DskipTests=false -Dskip.tests=false",
-      "testOne": "cd ../TDasset && mvn -pl tda-server test -DskipTests=false -Dskip.tests=false -Dtest=<name>",
+      "test": "bash scripts/quarkus-h2-smoke.sh --repo ../TDasset --module tda-server",
+      "testOne": "bash scripts/quarkus-h2-smoke.sh --repo ../TDasset --module tda-server --test <name>",
+      "smoke": "bash scripts/quarkus-h2-smoke.sh --repo ../TDasset --module tda-server --test <name>",
       "id": "backend"
     },
     {

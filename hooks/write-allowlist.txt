@@ -75,3 +75,7 @@ package.json | gate 链注册 check:allowlist 与 test:allowlist（方案 §4）
 scripts/test-select.mjs | 批2 修正：按注解识别容器上下文测试（Quarkus/Spring）、测试根认 resources、跳过 @Tag 排除项 | 2026-12-29 | 2026-11-30
 test/test-select.test.sh | 批2 修正：新增 Quarkus 段落 7 例（34 → 41） | 2026-12-29 | 2026-11-30
 harness.config.json | 批2 修正：testSelection.note 说明同步为 Quarkus/Spring 双框架 | 2026-12-29 | 2026-11-30
+
+# 2026-11-30 批 2 补（L0 冒烟落地为一条命令；用户会话中「可以，按这个思路把 smoke 补上」授权）：
+scripts/quarkus-h2-smoke.sh | 批2 补：新增封装（确保 H2 → 跑测试 → 只关自己起的），承载 projects[].smoke | 2026-12-30 | 2026-11-30
+package.json | 批2 补：注册 test:quarkus-smoke 进 gate:serial | 2026-12-30 | 2026-11-30
