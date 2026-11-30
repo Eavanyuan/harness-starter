@@ -118,6 +118,48 @@ check "非法 verdict 退 64" 64 "$RC"
 RC=0; ki >/dev/null 2>&1 || RC=$?
 check "无子命令退 64" 64 "$RC"
 
+echo "== 15b. 判定侧消费：命中已知只放行这一轮，换错法仍判红 =="
+# 在此之前 known-issues 只有 CLI 和自测，判定侧从不读它——登记了也不会省下那半小时。
+# 这组钉的是"接上了"以及三条保守边界：取不到测试名不猜、签名不符不放、测试名不同不放。
+mkdir -p .ai/verify
+log() { cat > ".ai/verify/$1.log"; }
+log KE-hit <<'LOG'
+# cmd: mvn -q test -Dtest=TransactionTest
+# exit_code: 1
+# ---- output ----
+org.springframework.transaction.TransactionSystemException: nested transaction not supported
+LOG
+log KE-newsig <<'LOG'
+# cmd: mvn -q test -Dtest=TransactionTest
+# exit_code: 1
+# ---- output ----
+java.lang.AssertionError: expected 3 but was 4
+LOG
+log KE-notest <<'LOG'
+# cmd: mvn -q test
+# exit_code: 1
+# ---- output ----
+org.springframework.transaction.TransactionSystemException: nested transaction not supported
+LOG
+log KE-other <<'LOG'
+# cmd: mvn -q test -Dtest=SomeOtherTest
+# exit_code: 1
+# ---- output ----
+org.springframework.transaction.TransactionSystemException: nested transaction not supported
+LOG
+
+verify_on() {
+  node --input-type=module -e '
+    import { checkVerify } from "'"$HERE"'/hooks/lib/verify.mjs";
+    const r = checkVerify({ verify: { log_path: ".ai/verify/'"$1"'.log" }, audit: {} }, process.cwd(), { config: {} });
+    process.stdout.write(r.ok ? (r.known ? "known:" + r.known : "ok") : "red");
+  ' 2>/dev/null
+}
+check "同测试名 + 同签名 → 放行并报出条目号" "yes" "$(has x "$(verify_on KE-hit)" '^known:ENV-')"
+check "同测试名但换了错法 → 仍判红" "red" "$(verify_on KE-newsig)"
+check "取不到测试名 → 不猜，判红" "red" "$(verify_on KE-notest)"
+check "测试名不同 → 判红" "red" "$(verify_on KE-other)"
+
 echo "== 16. fixed 的条目不参与匹配 =="
 node -e 'const f=".ai/known-env-issues.json";const d=require("./"+f);d.issues.find(i=>i.id==="ENV-001").status="fixed";require("fs").writeFileSync(f,JSON.stringify(d,null,2))'
 RC=0; ki match --test TransactionTest --sig "TransactionSystemException: nested transaction" >/dev/null 2>&1 || RC=$?

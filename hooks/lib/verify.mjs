@@ -34,6 +34,7 @@ import {
   declaredPathOf,
   declaredFile,
 } from './doc_completeness.mjs';
+import { loadKnownEnv, sigFromText, testNameFromCmd, findKnownMatch } from './known_env.mjs';
 
 /** 仓库根：以库文件位置为准，不依赖 cwd（hook 可能被从任意目录唤起）。 */
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -385,6 +386,38 @@ export const GENERIC_RULE_HINT =
  *   config      已解析的 harness.config.json（省一次读盘）
  *   now         当前时间（测试注入用）
  */
+/**
+ * 已知环境问题匹配（R9 接线，2026-11-30）。
+ *
+ * 只做一件事：把"环境坏了"从"我把代码改坏了"里分出来，让本轮不阻断。
+ * 匹配用**测试名 + 错误签名**两个条件（见 hooks/lib/known_env.mjs）：只看测试名
+ * 会把同一个用例的新失败也放过，那是把登记处变成免责声明。
+ *
+ * 三重保守：
+ *   1. 测试名只从 `# cmd:` 的 -Dtest/--test 取，取不到就不匹配（保持红）；
+ *   2. 条目没有 error_sig 不参与匹配；
+ *   3. 登记处读坏了不在这里判——那是 known-issues 的用法错，不是证据本身的问题。
+ */
+function matchKnownEnv(repo, head, abs) {
+  let data;
+  try {
+    data = loadKnownEnv(repo);
+  } catch {
+    return null;
+  }
+  if (!data || !Array.isArray(data.issues) || !data.issues.length) return null;
+  const test = testNameFromCmd(head);
+  if (!test) return null;
+  let text;
+  try {
+    text = readFileSync(abs, 'utf8');
+  } catch {
+    return null;
+  }
+  const m = findKnownMatch(data.issues, test, sigFromText(text));
+  return m.kind === 'known' ? m.issue : null;
+}
+
 export function checkVerify(todo, repo, opts = {}) {
   const mode = opts.mode === 'ci' ? 'ci' : 'local';
   const config = opts.config || loadConfig(repo) || {};
@@ -409,6 +442,16 @@ export function checkVerify(todo, repo, opts = {}) {
     return { ok: false, reason: `日志缺少 exit_code 头（格式见 scripts/verify-run.sh）` };
   }
   if (code !== 0) {
+    // 环境坏了 vs 代码改坏了：前者不该让一个任务停在这里重新定性半小时。
+    // 命中只放行"这一轮"，不写回任何结论——登记处仍是人维护的事实。
+    const known = matchKnownEnv(repo, head, abs);
+    if (known) {
+      console.log(
+        `[verify] 已知环境问题 ${known.id}（${known.verdict || 'unknown'}）：${known.test} —— 本轮不阻断。` +
+          ` 确认确是同一失败后记一次命中：node scripts/known-issues.mjs hit ${known.id}`
+      );
+      return { ok: true, known: known.id, reason: `命中已知环境问题 ${known.id}（${known.test}）` };
+    }
     return { ok: false, reason: `日志 exit_code = ${code}，不是 0` };
   }
 

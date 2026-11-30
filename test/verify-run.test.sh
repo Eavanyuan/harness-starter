@@ -217,6 +217,38 @@ check "失败日志也有摘要段" 1 "$(grep -c 'suite summary' .ai/verify/S2.l
 check "整体失败但套件都没红 → 摘要显式说明失败在套件之外" 1 \
   "$(grep -c '失败发生在套件之外' .ai/verify/S2.log)"
 
+echo "== 14. --select 把选测结论写进证据头（R3 接线）=="
+# 这里用假选择器：测的是 verify-run 怎么**消费**结论，不是选择器算得对不对
+# （后者在 test-select.test.sh，34 例）。真选择器的输出契约变了，这里应该跟着改。
+cat > scripts/test-select.mjs <<'EOF'
+const p = process.argv.indexOf('--project');
+if (p < 0) { console.error('缺 --project'); process.exit(64); }
+if (process.argv[p + 1] === 'boom') { console.error('故意炸'); process.exit(1); }
+if (process.argv[p + 1] === 'small') {
+  process.stdout.write(JSON.stringify({ level: 'L2', selected: ['A', 'B'], candidates: ['A', 'B'], capped: false }));
+} else {
+  process.stdout.write(JSON.stringify({ level: 'L1', selected: Array(40).fill('X'), candidates: Array(368).fill('Y'), capped: true }));
+}
+EOF
+bash scripts/verify-run.sh --select backend S3 -- echo ok >/dev/null 2>&1
+check "capped 形态写进头" "L1 capped 40/368" \
+  "$(sed -n 's/^# test-selection: //p' .ai/verify/S3.log)"
+check "选测行没有把 exit_code 挤出前 5 行" 1 "$(head -5 .ai/verify/S3.log | grep -c '^# exit_code: 0$')"
+
+bash scripts/verify-run.sh --select small S3b -- echo ok >/dev/null 2>&1
+check "未截断时写类数" "L2 2 类" "$(sed -n 's/^# test-selection: //p' .ai/verify/S3b.log)"
+
+if bash scripts/verify-run.sh --select boom S4 -- echo ok >/dev/null 2>"$TMP/e4"; then rc=0; else rc=$?; fi
+check "选择器自己报错不影响命令的退出码" 0 "$rc"
+check "报错时不写半截结论" 0 "$(grep -c '^# test-selection:' .ai/verify/S4.log)"
+check "说清为什么不写" 1 "$(grep -c '选测未产出结论' "$TMP/e4")"
+
+bash scripts/verify-run.sh --task foo --select backend S5 -- echo ok >/dev/null 2>&1
+check "task 与 select 可并用" 2 "$(grep -cE '^# (task|test-selection):' .ai/verify/S5.log)"
+
+bash scripts/verify-run.sh S6 -- echo ok >/dev/null 2>&1
+check "未传 --select 不写该行（向后兼容）" 0 "$(grep -c '^# test-selection:' .ai/verify/S6.log)"
+
 echo
 printf "结果：%d 通过，%d 失败\n" "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

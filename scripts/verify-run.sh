@@ -4,9 +4,12 @@
 # 用法：
 #   bash scripts/verify-run.sh T1 -- mvn -q test -Dtest=FooTest
 #   bash scripts/verify-run.sh V1 -- pnpm run test:unit
+#   bash scripts/verify-run.sh --select backend T1 -- mvn -q test        # 记录选测结论
+#   bash scripts/verify-run.sh --task tda-config --select backend T1 -- …  # 也可两者并用
 #
-# 日志写到 .ai/verify/<id>.log，头部固定 4 行（有测试计数时 5 行），
-# 供 hooks/lib/verify.mjs 机器校验（只认前 5 行，别往里插别的）。
+# 日志写到 .ai/verify/<id>.log，头部固定 5 行（另有可选的 # task / # tests /
+# # test-selection），供 hooks/lib/verify.mjs 机器校验（exit_code 只认前 5 行，
+# 别把这行挤出去）。
 #
 # 头部之后分三段（顺序固定，别调）：
 #   1) suite summary —— 永不截断。只留结论行（"结果：N 通过，M 失败"）与套件名，
@@ -39,17 +42,34 @@ export BASH_ENV="$PIPEFAIL_ENV"
 # 实测踩过一次：给新任务生成第一条证据时，把另一个任务的 T1.log 冲掉了，事后才
 # 发现那份证据已经不是我原来跑的东西。判据不报错，才是这类事故最贵的地方。
 TASK="${HARNESS_TASK:-}"
-if [ "${1:-}" = "--task" ]; then
-  TASK="${2:-}"
-  if [ -z "$TASK" ]; then
-    echo "用法: bash scripts/verify-run.sh [--task <任务名>] <todo-id> -- <command...>" >&2
-    exit 64
-  fi
-  shift 2
+SELECT_PROJECT=""
+
+if [ "${1:-}" = "--task" ] || [ "${1:-}" = "--select" ]; then
+  while [ $# -gt 0 ]; do
+    case "${1:-}" in
+      --task)
+        TASK="${2:-}"
+        if [ -z "$TASK" ]; then
+          echo "用法: bash scripts/verify-run.sh [--task <任务名>] [--select <project>] <todo-id> -- <command...>" >&2
+          exit 64
+        fi
+        shift 2
+        ;;
+      --select)
+        SELECT_PROJECT="${2:-}"
+        if [ -z "$SELECT_PROJECT" ]; then
+          echo "用法: bash scripts/verify-run.sh [--task <任务名>] [--select <project>] <todo-id> -- <command...>" >&2
+          exit 64
+        fi
+        shift 2
+        ;;
+      *) break ;;
+    esac
+  done
 fi
 
 if [ $# -lt 3 ] || [ "$2" != "--" ]; then
-  echo "用法: bash scripts/verify-run.sh [--task <任务名>] <todo-id> -- <command...>" >&2
+  echo "用法: bash scripts/verify-run.sh [--task <任务名>] [--select <project>] <todo-id> -- <command...>" >&2
   exit 64
 fi
 
@@ -238,6 +258,32 @@ SUITE_SUMMARY="$(node -e '
   process.stdout.write(out.join("\n"));
 ' "$OUT" "$CODE" 2>/dev/null || true)"
 
+# ---- 选测结论（R3 接线，2026-11-30）----
+# 选择器此前只有自测、没有生产调用点，算出的「该跑哪些类」从没进过任何证据。
+# 这里把它拉进证据头：跑没跑、按哪一级跑、有没有被上限截断，评审一眼可读。
+# 只写头、不改命令——各栈 test 命令形态不同，在这里替调用方拼 -Dtest= 只会拼出
+# 一个大多数人用不上的约定。清单怎么消费由调用方决定。
+SELECTION=""
+if [ -n "$SELECT_PROJECT" ]; then
+  SELECTION="$(node scripts/test-select.mjs --project "$SELECT_PROJECT" --diff --json 2>/dev/null | node -e '
+    let s = "";
+    process.stdin.on("data", (d) => { s += d; }).on("end", () => {
+      try {
+        const j = JSON.parse(s);
+        const n = (j.selected || []).length;
+        const total = Math.max(n, (j.candidates || []).length);
+        let v = String(j.level || "?");
+        if (j.capped) v += ` capped ${n}/${total}`;
+        else if (n) v += ` ${n} 类`;
+        process.stdout.write(v);
+      } catch { /* 选择器不在（旧仓）或输出异常：不写这一行，不阻塞证据 */ }
+    });
+  ' 2>/dev/null || true)"
+  if [ -z "$SELECTION" ]; then
+    echo "[verify] 选测未产出结论（--select ${SELECT_PROJECT}）——日志头不写 test-selection，证据本身不受影响" >&2
+  fi
+fi
+
 {
   echo "# cmd: ${CMDLINE}"
   echo "# started: ${START}"
@@ -252,6 +298,8 @@ SUITE_SUMMARY="$(node -e '
   if [ "$TESTS_TOTAL" -gt 0 ]; then
     echo "# tests: total=${TESTS_TOTAL} failures=${TESTS_FAIL} errors=${TESTS_ERR} skipped=${TESTS_SKIP}（来源 surefire-reports，非 stdout）"
   fi
+  # 选测在 # tests 之后：parseExitCode 只扫前 5 行，插到前面会把 exit_code 挤出窗口。
+  [ -n "$SELECTION" ] && echo "# test-selection: ${SELECTION}"
   # 摘要段的位置是硬约束：# tests 之后、output 之前。
   # parseExitCode 只扫前 5 行、checkAuditTestsMatch 只在前 4000 字节里找 `# tests`，
   # 插在这里两个口径都不动；插到头部前面就会把 exit_code 挤出窗口。

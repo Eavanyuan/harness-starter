@@ -149,6 +149,23 @@ echo "== 12. 非写入类工具 → 不应干预 =="
 payload Read "hooks/guard_state.mjs"
 check "Read 不看写入规则" 0 "$(run_write)"
 
+echo "== 13. new_string 里的 \$& / \$1 不许被当成替换模式 =="
+# String.replace(old, str) 会把 str 里的 $&、$'、$1 解释成"被匹配到的内容"。
+# 护栏据此算出的"将要写入的内容"和真正落盘的内容就会分叉，两边都不报错。
+prospect() {
+  node --input-type=module -e '
+    import { prospectiveContent } from "'"$HERE"'/hooks/lib/write_tools.mjs";
+    process.stdout.write(String(prospectiveContent("Edit", { old_string: "OLD", new_string: process.argv[1] }, null, () => "OLD")));
+  ' "$1" 2>&1
+}
+check "字面 \$& 原样保留" 'A$&B' "$(prospect 'A$&B')"
+check "字面 \$1 原样保留" 'A$1B' "$(prospect 'A$1B')"
+check "\$\` 原样保留" 'A$`B' "$(prospect 'A$`B')"
+check "MultiEdit 同样不解释" 'A$&B' "$(node --input-type=module -e '
+  import { prospectiveContent } from "'"$HERE"'/hooks/lib/write_tools.mjs";
+  process.stdout.write(String(prospectiveContent("MultiEdit", { edits: [{ old_string: "OLD", new_string: "A$&B" }] }, null, () => "OLD")));
+')"
+
 echo
 printf "结果：%d 通过，%d 失败\n" "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

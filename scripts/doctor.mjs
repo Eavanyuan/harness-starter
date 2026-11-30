@@ -646,10 +646,12 @@ if (!missingTools.length) ok.push(`外部命令齐备（${EXTERNAL_TOOLS.length}
   const p = join(ROOT, 'hooks/write-allowlist.txt');
   const MAX_DAYS = 30;
   const offenders = [];
+  const expired = [];
   const dayOf = (s) => {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '').trim());
     return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000 : null;
   };
+  const today = dayOf(new Date().toISOString().slice(0, 10));
   if (existsSync(p)) {
     readFileSync(p, 'utf8').split('\n').forEach((line, i) => {
       const t = line.trim();
@@ -658,6 +660,13 @@ if (!missingTools.length) ok.push(`外部命令齐备（${EXTERNAL_TOOLS.length}
       if (parts.length < 3) return;
       const until = dayOf(parts[2]);
       if (until === null) return;
+      // 过期与"窗口超限"是两件事：超限说明续期在绕过判定，已经过期说明这条**已经无效**。
+      // 之前只查前者，于是 13 条 2026-11-25 到期的死条在文件里躺了五天，谁都没看见——
+      // 它们不再放行任何写入，只是让下一个人以为自己有授权。
+      if (today !== null && until < today) {
+        expired.push(`${parts[0]}（${parts[2]} 到期，:${i + 1}）`);
+        return;
+      }
       // 第 4 段 = 授权日。缺省时按 0 天窗口算（历史条目未登记，不算违规，
       // 但 doctor 会提示补登记，否则这条判据对它们永远无效）。
       const granted = dayOf(parts[3]) ?? until;
@@ -668,8 +677,13 @@ if (!missingTools.length) ok.push(`外部命令齐备（${EXTERNAL_TOOLS.length}
   if (offenders.length) {
     err(`write-allowlist 放行条有效期超过 ${MAX_DAYS} 天：${offenders.join(' / ')}`
       + ' —— 续期只是在推迟判定。要么判定存废删行，要么把改动转成正式契约（ADR/代码注释），不要延长到期日');
-  } else {
-    ok.push(`write-allowlist 放行条有效期均 ≤ ${MAX_DAYS} 天（再续一次就突破窗口 → 红）`);
+  }
+  if (expired.length) {
+    warn(`write-allowlist 有 ${expired.length} 条已过期（已不放行，但还占着位置）：${expired.slice(0, 6).join(' / ')}`
+      + `${expired.length > 6 ? ` 等 ${expired.length} 条` : ''} —— 删行，或把改动转成正式契约；过期条不会自己消失`);
+  }
+  if (!offenders.length && !expired.length) {
+    ok.push(`write-allowlist 放行条有效期均 ≤ ${MAX_DAYS} 天，且无过期条（再续一次就突破窗口 → 红）`);
   }
 }
 

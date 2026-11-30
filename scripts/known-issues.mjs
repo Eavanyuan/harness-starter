@@ -26,6 +26,9 @@
  */
 import { existsSync, readFileSync, mkdirSync, writeFileSync, renameSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
+// 归一化与匹配只有一份实现，判定侧（hooks/lib/verify.mjs）读的是同一份。
+// 各写一份的后果不是重复，是"CLI 说命中、门禁说不命中"——两边各自看都说得通。
+import { normTest, normSig, sigFromText, findKnownMatch } from '../hooks/lib/known_env.mjs';
 
 const ROOT = resolve(process.cwd());
 const FILE = join(ROOT, '.ai/known-env-issues.json');
@@ -73,31 +76,8 @@ function save(data) {
 
 /* --------------------------- 规范化 --------------------------- */
 
-/** 测试名统一成"不带包名、不带扩展名"的形态：TDAConfigTest / a.b.TDAConfigTest.java 归一。 */
-function normTest(s) {
-  // 顺序不能反：先按 `\.\w+$` 剥扩展名，会把 `com.taosdata.TransactionTest` 剥成 `com.taosdata`
-  // （最后一个点之后被当成扩展名），全限定名于是永远匹配不上。只剥已知的源码扩展名。
-  return String(s || '')
-    .trim()
-    .replace(/\.(java|class|ts|tsx|js|jsx|vue)$/i, '')
-    .split(/[./]/)
-    .pop()
-    .toLowerCase();
-}
-
-/** 错误签名：去掉行号与时间戳这类每次都变的部分，否则同一种失败永远匹配不上。 */
-function normSig(s) {
-  return String(s || '')
-    .toLowerCase()
-    .replace(/\d{4}-\d{2}-\d{2}[t\s][\d:.]+/g, ' ')
-    .replace(/:\d+(:\d+)?/g, ':N')
-    .replace(/\b0x[0-9a-f]+\b/g, '0xADDR')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 240);
-}
-
-/** 从证据日志里取一行"最像失败原因"的内容：Exception / Caused by / FAILED / ✗ 优先级最高。 */
+// 实现在 hooks/lib/known_env.mjs（判定侧共用）。这里只保留"读日志"这一层：
+// 读不到文件是 CLI 该报的用法错，不是 lib 该决定的事。
 function sigFromLog(path) {
   let text;
   try {
@@ -105,37 +85,11 @@ function sigFromLog(path) {
   } catch {
     die(`读不到日志：${path}`);
   }
-  const lines = text.split('\n');
-  const prio = [
-    /Caused by:/i,
-    /\b\w*(Exception|Error)\b/,
-    /FAILED|✗|AssertionError/i,
-  ];
-  for (const re of prio) {
-    const hit = lines.find((l) => re.test(l) && l.trim() && !l.startsWith('#'));
-    if (hit) return normSig(hit);
-  }
-  return null;
+  return sigFromText(text);
 }
 
-/* --------------------------- 匹配 --------------------------- */
-
-/**
- * 命中条件：测试名相同 **且**（条目没有签名，或签名与本次失败签名互相包含）。
- * 只看测试名会把"同一个用例的新失败"当成已知——那是把登记处变成免责声明。
- */
-function findMatch(issues, test, sig) {
-  const t = normTest(test);
-  const same = issues.filter((i) => normTest(i.test) === t && i.status !== 'fixed');
-  if (!same.length) return { kind: 'none' };
-  const withSig = same.filter((i) => i.error_sig);
-  if (!withSig.length) return { kind: 'needs_fingerprint', candidates: same };
-  if (!sig) return { kind: 'ambiguous', candidates: withSig };
-  const s = normSig(sig);
-  const hit = withSig.find((i) => s.includes(normSig(i.error_sig)) || normSig(i.error_sig).includes(s));
-  if (hit) return { kind: 'known', issue: hit };
-  return { kind: 'sig_mismatch', candidates: withSig };
-}
+/** 匹配（薄包装，保持本文件内的调用名不变）。 */
+const findMatch = findKnownMatch;
 
 /* --------------------------- 参数 --------------------------- */
 

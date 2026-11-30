@@ -46,7 +46,11 @@ export function prospectiveContent(tool, input, abs, readCurrent) {
     if (tool === 'str_replace_editor' && cmd && cmd !== 'str_replace') return null;
     if (!oldStr || !current.includes(oldStr)) return null;
     if (i.replace_all) return current.split(oldStr).join(newStr);
-    return current.replace(oldStr, newStr);
+    // 必须传函数而不是字符串：String.replace 会把 newStr 里的 `$&` / `$'` / `$1`
+    // 当成替换模式解释，于是「写入 $& 这两个字符」变成「写入被匹配到的那段」。
+    // 这不是理论问题——prospective 内容与实际落盘不一致时，护栏看的是 A、
+    // 磁盘上是 B，而两边都不会报错。
+    return current.replace(oldStr, () => newStr);
   }
 
   if (tool === 'MultiEdit') {
@@ -55,7 +59,9 @@ export function prospectiveContent(tool, input, abs, readCurrent) {
     for (const e of i.edits || []) {
       const oldStr = String((e && e.old_string) ?? '');
       if (!oldStr || !text.includes(oldStr)) return null;
-      text = e.replace_all ? text.split(oldStr).join(String(e.new_string ?? '')) : text.replace(oldStr, String(e.new_string ?? ''));
+      text = e.replace_all
+        ? text.split(oldStr).join(String(e.new_string ?? ''))
+        : text.replace(oldStr, () => String(e.new_string ?? ''));
     }
     return text;
   }

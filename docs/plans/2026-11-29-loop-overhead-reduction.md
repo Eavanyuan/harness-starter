@@ -1,7 +1,11 @@
 # 方案：把门禁从「记录正确」改成「决策吞吐」
 
 - 日期：2026-11-29
-- 状态：**待评审（未动工）**
+- 状态：**批 1（R10+R1）、批 2（R3+R9）已落地；批 3（R4+R5+R6）、批 4（R2+R7+R8）未开工**
+- 进度以第 7 节「实施记录」为准。这一行曾被写成"待评审（未动工）"，而同一文件里
+  批 1/批 2 的实施记录已经写到 11-30——状态行与正文打架，下一个人只会重读一遍方案。
+- 10 条的真实完成度：完整 1（R1）、带已修 bug 1（R10）、接线补齐 2（R3/R9，2026-11-30）、
+  未动 6（R2/R4/R5/R6/R7/R8）
 - 依据：TDasset `tda.*` 配置键修复任务收官复盘（总时长约 5.5h，其中真正写代码 1h）
 - 范围：harness-starter 自身（旁挂仓），不含产品仓代码
 
@@ -366,8 +370,12 @@ node scripts/harness-cli.mjs state fmt         # 键序白名单 + 2 空格 + to
 
 **已知残留**（不在批 1 范围，登记待办）：
 
-- `hooks/lib/write_tools.mjs:49,58` 的 `String.replace(oldStr, newStr)` 会把 `newStr` 里的 `$&`/`$'` 当替换模式解释——含 `$` 的代码改动，prospective 内容与实际落盘可能不一致。改成 `() => newStr` 即可，但属批 3 的 verify 改动范围。
-- `.github/workflows/quality-gate.yml` 未加两个新套件（方案约定不动 CI 侧），本地 gate 已覆盖。
+- ~~`hooks/lib/write_tools.mjs` 的 `String.replace(oldStr, newStr)` 把 `$&`/`$'` 当替换模式解释~~
+  → **2026-11-30 已修**：两处改成 `() => newStr`，`test:writes` 新增 4 例（18→22）钉住
+  `$&` / `$1` / `` $` `` 与 MultiEdit 四个形态。原计划挂在批 3，但它是两行的 bug，
+  挂在未开工的批次上等于不修。
+- ~~`.github/workflows/quality-gate.yml` 未加两个新套件~~ → **已解决**：CI 现在跑 44 段，
+  与本仓 `npm run gate` 同段数；`test:guard-syntax` / `test:worktree` 都在其中。
 
 ### 批 2（R3 + R9）— 2026-11-29 已落地
 
