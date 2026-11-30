@@ -10,6 +10,11 @@
 # 用法：bash test/allowlist.test.sh
 set -uo pipefail
 
+# 别继承父进程的 CI 标记：GitHub Actions / 多数 CI 都会导出 CI=true，而本套用例里
+# 「本地降级」这一路正是靠"没有 CI"才走得通。不清理的话，本地全绿、CI 全红——
+# 第一次推上去就撞上了（用例 8 两断言）。测试必须自己声明环境，不能靠外面发生了什么。
+unset CI GITHUB_ACTIONS CONTINUOUS_INTEGRATION BUILD_NUMBER
+
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="$HERE/scripts/check-allowlist.mjs"
 
