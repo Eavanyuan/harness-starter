@@ -1047,8 +1047,9 @@ export function stageGate(state) {
     };
   }
   // 旧写法是 `c.pass !== true`，等于"只要不是 pass 就挡"。R2 之后 pass 的含义变窄成
-  // "这条阻断不阻断"，判定统一走 gateCheckBlocks：diff 之外的问题照样记账，但不拦推进。
-  const failed = checks.filter(gateCheckBlocks);
+  // "这条阻断不阻断"，判定统一走 gateCheckBlocks（这里经 blockingGateChecks 走同一份实现）：
+  // diff 之外的问题照样记账，但不拦推进。
+  const failed = blockingGateChecks(state);
   // 不阻断的 fail / known 单独列出。把它们混进"失败"会让门禁永远红，混进"通过"又
   // 让人以为查干净了——两个都不对，所以显式并列一行"记账不阻断"。
   const noted = checks.filter((c) => c && c.pass !== true && !gateCheckBlocks(c));
