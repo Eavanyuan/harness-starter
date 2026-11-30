@@ -642,6 +642,9 @@ export function cmdState(root, argv) {
 
 function runState(root, argv) {
   if (!argv.length) stateUsage(64);
+  // `state --help` 是第一个 token 就是 flag 的形态，走不到 parseTokens（那里才认 --help）。
+  // 不单独判的话，帮助命令会报"不认识的动词：--help"——一个连怎么用都要猜的命令。
+  if (argv[0] === '--help' || argv[0] === '-h') stateUsage(0);
   const verb = argv[0];
   const sub = argv[1] && !argv[1].startsWith('--') ? argv[1] : null;
   const key = sub && V[`${verb} ${sub}`] ? `${verb} ${sub}` : (V[verb] ? verb : null);

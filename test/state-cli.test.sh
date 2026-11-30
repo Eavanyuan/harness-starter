@@ -143,6 +143,10 @@ new_task t-b
 check "不给 --task 且有多个任务 → 用法错（rc=64）" "64" "$(rc_of fmt)"
 check "--task 指定后正常" "0" "$(rc_of fmt --task t-a)"
 check "不存在的任务 → rc=1" "1" "$(rc_of fmt --task nope)"
+# `state --help` 是第一个 token 就是 flag 的形态：它走不到逐动词解析（那里才认 --help），
+# 漏了这一步的帮助命令会报"不认识的动词：--help"——一个连怎么用都要猜的命令。
+check "state --help 退出 0" "0" "$(node "$CLI" state --help >/dev/null 2>&1; echo $?)"
+check "state --help 打了用法" "yes" "$(node "$CLI" state --help 2>&1 | grep -q 'state.json 只由程序写' && echo yes || echo no)"
 
 printf "\n结果：%d 通过，%d 失败\n" "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1
