@@ -29,6 +29,13 @@ feishu-oauth.json
 # .zcode 下的 agents/commands/config 是产物、要入库；只有这个导入缓存目录不要。
 .zcode/document-imports/
 
+# 外部仓库的测试在本仓 cwd 下跑出来的运行产物。两者都没有仓内代码引用：
+# data-test/ 是 H2 的相对数据库目录（quarkus-h2-smoke.sh 会 cd 到仓根再起应用，
+#   tda.mv.db 单个 12MB），frontend/ 只留下一个前端测试的 i18n 快照。
+# 不 ignore 的话每次跑完都往 git status 里塞东西，迟早被 add -A 带进提交。
+data-test/
+frontend/tests/unit/fixtures/i18n-messages.snapshot.json
+
 # 运行时数据与本地盘点（复审 B#4/5：不随包/不污染 add -A）
 .ai/task-loop/
 # 飞书工作项接入的读取结果：下载的附件、解析出的文本、工作项正文。
