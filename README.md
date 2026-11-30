@@ -143,7 +143,7 @@ node scripts/task-loop.mjs --once --dry-run   # 影子周：只看不干，攒 N
 | `scripts/ai-review.mjs` | CR 机器判据 + 语义审（读 diff 不读记忆，禁自审） | `test:ai-review` |
 | `.skills/<stack>/SKILL.md` | 各栈硬规则（Stage 0 强制读） | `check:skills` |
 | `templates/` | RS/ADR/CR/FS 文档模板 | — |
-| `test/`（29 套件） | 全部门禁与流程的测试 | `npm run gate` |
+| `test/` | 全部门禁与流程的测试（每加一个门禁就加一个套件） | `npm run gate` |
 | `.ai/tasks/<slug>/state.json` | 任务唯一进度源（不认会话记忆） | `verify:state` |
 | `retro/` | 每次任务的复盘（经验沉淀第一站） | `test:retro` |
 
