@@ -24,8 +24,11 @@ import { fileURLToPath } from 'node:url';
 import { readStdinJson } from './lib/verify.mjs';
 import { WRITE_TOOLS, writeTarget } from './lib/write_tools.mjs';
 import { recordDeny } from './lib/ledger.mjs';
-import { globToRe } from './lib/glob.mjs';
+import { firstHit } from './lib/glob.mjs';
 import { classifyPath, loadGuards } from './lib/path_guards.mjs';
+// 放行条语义的唯一实现：CI 侧的 scripts/check-allowlist.mjs 读同一份。
+// 各写一份的后果不是重复，是 hook 放行而 CI 判红（或反过来），两边各自看都说得通。
+import { parseAllowlist, coveringEntry } from './lib/write_scope.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -76,14 +79,7 @@ function allowlistPath() {
 function activeAllowlist() {
   const p = allowlistPath();
   if (!existsSync(p)) return [];
-  const today = new Date().toISOString().slice(0, 10);
-  return readFileSync(p, 'utf8')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('#'))
-    .map((l) => l.split('|').map((s) => s.trim()))
-    .filter((parts) => parts.length >= 3 && parts[2] >= today)
-    .map((parts) => parts[0]);
+  return parseAllowlist(readFileSync(p, 'utf8'));
 }
 
 const payload = readStdinJson();
@@ -128,10 +124,19 @@ if (generated) {
 
 const protectRule = cls.protect;
 if (protectRule) {
-  const allowed = activeAllowlist().some((g) => globToRe(g).test(rel));
-  if (!allowed) {
+  const today = new Date().toISOString().slice(0, 10);
+  const entries = activeAllowlist();
+  const entry = coveringEntry(rel, entries, today);
+  if (!entry) {
+    // 有一张纸条但已失效，是最常见的"我明明加了啊"。不说清原因，人只会照抄一行再撞一次。
+    const stale = entries.find((e) => firstHit([e.glob], rel));
+    const why = !stale
+      ? ''
+      : stale.valid
+        ? `（第 ${stale.line} 行已于 ${stale.until} 到期；续期不算新授权，到期前要判定还需不需要改）`
+        : `（第 ${stale.line} 行无效：${stale.reason}）`;
     deny(
-      `${rel} 属于受保护区（命中 ${protectRule}）——门禁代码、配置、模板与 agent 定义不允许在任务中被顺手改动`,
+      `${rel} 属于受保护区（命中 ${protectRule}）——门禁代码、判定器脚本、配置、模板与 agent 定义不允许在任务中被顺手改动${why}`,
       `若确实是本任务的一部分，由人往 hooks/write-allowlist.txt 加一行：\n    ${rel} | <为什么必须改> | <YYYY-MM-DD>\n然后说明改动并补测试，再继续`,
       rel
     );

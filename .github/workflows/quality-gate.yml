@@ -50,5 +50,10 @@ jobs:
             exit 1
           fi
           echo "未发现高危命令"
+      # 授权链（check:allowlist 在 gate:serial 里，随全量门禁一起跑）。
+      # 基线必须显式传：push 到 main 时 merge-base(origin/main) 就是 HEAD，diff 恒空，
+      # 这道检查会安静地空转——空转比没有更坏，它给出"已检查"的错觉。
       - name: 全量门禁（npm run gate）
         run: npm run gate
+        env:
+          HARNESS_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}

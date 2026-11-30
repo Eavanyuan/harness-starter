@@ -59,7 +59,7 @@ ls .ai/tasks/ && npm run verify:state
 - 不许绕过门禁：删 `verify` 字段、改 `status` 枚举、`ooda_stage` 填 `act`——`guard_state` 拦，CI 再判。
 - 不许 `git push --force`、`rm -rf /`、读 `.env`（`.env.example` 例外）、管道执行远程脚本。
 - **硬门禁不是处处都有**：Claude / 已信任 ZCode 拦；DeepSeek 独立调用、人手动 commit 只有 CI 兜底。
-- 不许手改生成物（`.claude/`、`.zcode/`、`prompts/`）；不改考卷区（`hooks/`、`scripts/`、`templates/`、`agents/`、`harness.config.json`）——需改由人加 `hooks/write-allowlist.txt` 带到期日放行条并同批补测试。
+- 不许手改生成物（`.claude/`、`.zcode/`、`prompts/`）；不改考卷区（`hooks/`、`scripts/`、`templates/`、`agents/`、`harness.config.json`）——需改由人加 `hooks/write-allowlist.txt` 带到期日放行条并同批补测试。**顺序不能反：先加行再动文件**——`check:allowlist` 判的是"这次 diff 里的受保护路径有没有有效放行条"，事后补的条子只有靠 CR 留痕才不像通行证。
 - 不许在共享分支上改别人的 `state.json`。
 
 ## 写入范围
