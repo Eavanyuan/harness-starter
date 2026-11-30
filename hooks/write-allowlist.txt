@@ -65,3 +65,8 @@ scripts/ci-verify.mjs | 移植：deferred 测试无 V* 收口时出「证据止�
 scripts/lib/cli/resume.mjs | 移植 T1：高于工具的 schema 降级为只读摘要（本仓 CLI 模块化后的真实落点） | 2026-12-29 | 2026-11-29
 scripts/lib/cli/review-packet.mjs | 移植 T1：读不懂的任务标 ✗ 并计入 pending（不再静默跳过） | 2026-12-29 | 2026-11-29
 scripts/lib/cli/close.mjs | 移植 T2 连带：close 自造的 CLOSE-GATE 叶子补 acceptance，否则新任务一收尾就被自己的门禁判红 | 2026-12-29 | 2026-11-29
+
+# 2026-11-30 批 2 修正（Quarkus 冒烟代理；用户会话中「TDasset 是基于 Quarkus 的 java 项目」纠正触发）：
+scripts/test-select.mjs | 批2 修正：按注解识别容器上下文测试（Quarkus/Spring）、测试根认 resources、跳过 @Tag 排除项 | 2026-12-29 | 2026-11-30
+test/test-select.test.sh | 批2 修正：新增 Quarkus 段落 7 例（34 → 41） | 2026-12-29 | 2026-11-30
+harness.config.json | 批2 修正：testSelection.note 说明同步为 Quarkus/Spring 双框架 | 2026-12-29 | 2026-11-30

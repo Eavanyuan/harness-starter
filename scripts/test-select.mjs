@@ -11,7 +11,8 @@
  *
  * 三级策略（判据是路径与 diff 形状，不做 AST）：
  *   L0  只影响启动的改动（resources / *Config / *Constants / dto / enum）
- *       → 找一个 @SpringBootTest 类当 context-load 冒烟；找不到就退成编译，
+ *       → 找一个会启动容器上下文的测试类当冒烟（Quarkus @QuarkusTest /
+ *         Spring @SpringBootTest，按注解识别，不写死框架）；找不到就退成编译，
  *         并明写"未配置 smoke"——不假装验证过启动。
  *   L1  行为改动（service / controller / repository / 前端组件）
  *       → 只跑**直接引用该符号**的测试类，且受 maxClasses / maxCases 上限约束。
@@ -184,8 +185,15 @@ function hasSignatureChange(files) {
 function javaTestRoots(files) {
   const roots = new Set();
   for (const f of files) {
-    const m = f.match(/^(.*?)\/src\/main\/java\//);
+    // resources 也算：改 application.yml 一样要找测试树去找上下文测试。
+    // 只认 /src/main/java/ 的话，配置类改动路径永远推不出测试根，
+    // L0 于是恒退成编译——真实仓里 271 个 @QuarkusTest 一个都用不上。
+    const m = f.match(/^(.*?)\/src\/main\/(?:java|kotlin|resources)\//);
     if (m) roots.add(`${m[1]}/src/test/java`);
+  }
+  if (!roots.size && moduleRoot) {
+    const guess = `${moduleRoot.replace(/\/$/, '')}/src/test/java`;
+    if (existsSync(join(projDir, guess))) roots.add(guess);
   }
   return [...roots];
 }
@@ -233,8 +241,27 @@ function jsCandidates(files) {
   return [...new Set(hits)];
 }
 
-/** 启动冒烟的代理：找一个 @SpringBootTest / SpringApplication.run 的类。找不到就如实说没有。 */
+/**
+ * 启动冒烟的代理：找一个会**启动整个容器上下文**的测试类。
+ * 框架按注解识别，不写死某一个——TDasset 是 Quarkus（271 个 @QuarkusTest、0 个
+ * @SpringBootTest），第一版只认 Spring，于是把"有代理"误判成"没有代理"。
+ *
+ * 三条约束都是被真实仓库打出来的，不是防御性编程：
+ *  1. 必须含 @Test。测试目录里有 CDI bean（如 TestLicenseSkipper 带
+ *     @QuarkusTestResource 却不含任何用例），选中它命令会"跑成功"但零验证。
+ *  2. 跳过 @Tag("integration") / @Tag("bench")。tda-server 的 surefire 默认
+ *     excludedGroups=integration,bench，选中的类会被**静默跳过**——比不选更坏，
+ *     因为证据看起来是绿的。
+ *  3. 同类相争时选断言最少、类名最像配置/启动的。启动冒烟一旦依赖 TDengine、
+ *     LDAP 这类外部件，红灯就不再代表"配置坏了"。
+ */
+const SMOKE_MARKERS = [
+  { re: /@QuarkusTest\b/, framework: 'quarkus' },
+  { re: /@SpringBootTest\b|SpringApplication\s*\.\s*run\s*\(/, framework: 'spring' },
+];
+
 function smokeProxy(testRoots) {
+  const found = [];
   for (const tr of testRoots) {
     const absRoot = join(projDir, tr);
     if (!existsSync(absRoot)) continue;
@@ -242,12 +269,19 @@ function smokeProxy(testRoots) {
       if (!JAVA_RE.test(rel)) continue;
       let text;
       try { text = readFileSync(join(absRoot, rel), 'utf8'); } catch { continue; }
-      if (/@SpringBootTest|SpringApplication\.run/.test(text)) {
-        return { file: `${tr}/${rel}`, cls: simpleName(rel), kind: 'context-load' };
-      }
+      const marker = SMOKE_MARKERS.find((m) => m.re.test(text));
+      if (!marker) continue;
+      if (!/@Test\b/.test(text)) continue;
+      if (/@Tag\(\s*"(integration|bench)"\s*\)/.test(text)) continue;
+      const cls = simpleName(rel);
+      const nameHint = /(Config|Startup|Context|Smoke|Application|Bootstrap)/i.test(cls) ? 0 : 1;
+      found.push({ file: `${tr}/${rel}`, cls, framework: marker.framework, lines: text.split('\n').length, nameHint });
     }
   }
-  return null;
+  if (!found.length) return null;
+  found.sort((a, b) => a.nameHint - b.nameHint || a.lines - b.lines || (a.file < b.file ? -1 : 1));
+  const best = found[0];
+  return { file: best.file, cls: best.cls, framework: best.framework, kind: 'context-load' };
 }
 
 function countCases(files) {
@@ -339,18 +373,23 @@ if (level === 'L0') {
   const roots = javaTestRoots(l0);
   const smoke = proj.smoke ? { command: proj.smoke, kind: 'configured' } : (() => {
     const proxy = smokeProxy(roots);
-    return proxy ? { command: fillTemplate(proj.testOne, [proxy.cls]), kind: 'proxy', file: proxy.file } : null;
+    return proxy ? { command: fillTemplate(proj.testOne, [proxy.cls]), kind: 'proxy', file: proxy.file, framework: proxy.framework } : null;
   })();
   if (smoke) {
     plan.commands.push(smoke.command);
-    plan.notes.push(
-      smoke.kind === 'proxy'
-        ? `启动冒烟用的是 context-load 代理（${smoke.file}），不是真起服务；它的作用是"配置能被加载"，不是"服务能对外服务"`
-        : '启动冒烟用 projects[].smoke 配置的命令'
-    );
+    if (smoke.kind === 'proxy') {
+      plan.notes.push(
+        `启动冒烟用的是容器上下文代理（${smoke.file}，${smoke.framework}），不是真起服务；它的作用是"配置能被加载"，不是"服务能对外服务"`
+      );
+      if (smoke.framework === 'quarkus') {
+        plan.notes.push('Quarkus 只在 @ConfigMapping / @ConfigProperty 声明的键缺失或类型不符时启动失败；**拼错但未声明的键只发 WARN**，这条冒烟拦不住——键名是否正确仍需对照 TDAConfig 这类映射类确认');
+      }
+    } else {
+      plan.notes.push('启动冒烟用 projects[].smoke 配置的命令');
+    }
   } else {
     if (proj.lint) plan.commands.push(proj.lint);
-    plan.notes.push('没有 smoke 命令，也没有 @SpringBootTest 类可当代理 → 退成编译。**这不等于验证过启动**，配置键是否被识别仍需人跑一次');
+    plan.notes.push('没有配置 smoke，也没找到会启动容器上下文的测试类（Quarkus @QuarkusTest / Spring @SpringBootTest，且未被 @Tag 排除）→ 退成编译。**这不等于验证过启动**，配置键是否被识别仍需人跑一次');
   }
 } else if (level === 'L1') {
   const roots = javaTestRoots([...l1, ...rest]);

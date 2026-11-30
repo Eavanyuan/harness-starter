@@ -396,4 +396,32 @@ node scripts/harness-cli.mjs state fmt         # 键序白名单 + 2 空格 + to
 | `FooService.java`（service 层） | 引用闭包 | L1，只挑直接引用的测试类，上限 40 |
 | 脏工作区 167 个无关改动 | 全部混进"改动清单" | 全部丢弃并报数 |
 
-**新发现（需你定）**：TDasset 全仓 **0 个 `@SpringBootTest`**，所以 L0 的启动冒烟没有代理可用，目前只能退成 `mvn validate` 并在输出里明写"这不等于验证过启动"。要让 L0 真正成立，二选一：在 `projects[]` 配 `smoke` 命令，或在 TDasset 补一个 context-load 测试。这是仓库层的缺口，不是工具的缺口。
+**原先记的"新发现"是错的，已更正**：先前写"TDasset 全仓 0 个 `@SpringBootTest` → L0 冒烟无代理"，据此把缺口归给产品仓。实际情况是 **TDasset 是 Quarkus 项目**：`@QuarkusTest` 271 个、`@SpringBootTest` 0 个。冒烟代理一直存在，是工具只认 Spring 注解，把"有代理"误判成"没有代理"。
+
+### 批 2 修正（Quarkus 冒烟代理 + 测试根推导）— 2026-11-30
+
+| 问题 | 根因 | 修法 |
+|---|---|---|
+| L0 在 Quarkus 仓恒退成编译 | `smokeProxy` 只认 `@SpringBootTest` / `SpringApplication.run` | 按注解识别框架：`@QuarkusTest`（quarkus）/ `@SpringBootTest`（spring） |
+| 改 `application.yml` 时连测试树都找不到 | `javaTestRoots` 只从 `/src/main/java/` 推根 | 同时认 `/src/main/resources/`、`/src/main/kotlin/`；全推不出时退回模块根下的 `src/test/java` |
+| 会把 CDI bean 当冒烟类 | 测试目录里有 `@QuarkusTestResource` 的 bean（如 `TestLicenseSkipper`，0 个 `@Test`） | 候选必须含 `@Test` |
+| 会选中被 surefire 静默跳过的类 | `tda-server` 的 `excludedGroups=integration,bench`，43 个 `@QuarkusTest` 在其中 | 跳过 `@Tag("integration"|"bench")`，宁可退成编译也不给假绿 |
+| 同类相争时选中依赖外部件的重类 | 无 | 优先类名像 Config/Startup/Context、且行数少的 |
+
+真实仓验证（`tda-server/src/main/resources/application.yml`）：
+
+```
+命令：cd ../TDasset && mvn -pl tda-server test ... -Dtest=DataSourceBorrowValidationConfigTest
+```
+
+选中 `DataSourceBorrowValidationConfigTest`（`@QuarkusTest @Tag("unit")`，56 行，注入三个 H2 数据源断言 `validateOnBorrow`）——它启动上下文且真的在断言配置被识别，比"随便挑一个 `@QuarkusTest`"更贴 L0 的语义。
+
+**实测成本（修正此前"编译一次"的说法）**：`Tests run: 1, 0 失败, 22.4s`。L0 的真实代价是**一次 Quarkus 上下文启动**，约 20 秒，不是编译。仍比 368 类 / 1.17 万用例 / 9 分钟低两个数量级，但写进预期时要按 20 秒算。
+
+**前提：H2 要在 6039 上跑着**。`@QuarkusTest` 的 flyway 迁移连 `localhost:6039`，没起会红成 `FlywaySqlUnableToConnectToDbException`（与代码无关）。启动方式（仓库自带）：`cargo make h2-start`，它要求先 `backend-build` 产出 `tda-server/target/quarkus-app/lib/main/com.h2database.h2-*.jar`。已把这条登记进 `.ai/known-env-issues.json`（`ENV-002`，指纹 `Connection refused: localhost:6039`），下次红灯能被自动判成"既有环境问题"而不是"我改坏了"。
+
+**同时暴露一个既有缺陷（不在本次改动范围，已登记）**：`projects[]` 里 backend 的 `testOne` 是 `mvn -pl tda-server test ...`，**缺 `-am`**。tda-server 依赖的 `asset` 父 pom 用 `${revision}` 占位，单独 `-pl` 会报 `Could not find artifact com.taosdata.asset:asset:pom:${revision}`，命令根本跑不起来。这不只影响 L0——L1 选择出的类同样跑不动。修法：加 `-am` 与 `-Dsurefire.failIfNoSpecifiedTests=false`。
+
+另有一条**假绿陷阱**：不加 `-Dskip.tests=false` 时，构建会 `BUILD SUCCESS` 但一个用例都不跑（pom 里 `skip.tests` 默认 true）。我第一遍就是这么被它骗过的——这也是 R3 里"静默通过比失败更坏"的一个实例。
+
+**边界（写清，避免过度信任）**：Quarkus 只在 `@ConfigMapping` / `@ConfigProperty` 声明的键**缺失或类型不符**时启动失败；拼错但未声明的键只发 WARN。所以这条冒烟能覆盖"配置结构坏了"，覆盖不了"键名写错了没人用"——后者仍需对照 `TDAConfig` 这类映射类。工具已把这句话打进 `notes`。
