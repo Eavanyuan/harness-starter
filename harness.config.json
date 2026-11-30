@@ -30,7 +30,40 @@
       "harness",
       "deployment"
     ],
-    "note": "skill 按 applies_to 的文件 glob 选择，不是按 stack 一对一：同一 stack 可以有多份（如 frontend 与 e2e 都服务 frontend）。命中多份则全部加载。extraStacks 是技术栈之外的受管区域（harness = 门禁与生成器自身），不算 stacks。"
+    "note": "skill 按 applies_to 的文件 glob 选择，不是按 stack 一对一：同一 stack 可以有多份（如 frontend 与 e2e 都服务 frontend）。命中多份则全部加载。extraStacks 是技术栈之外的受管区域（harness = 门禁与生成器自身），不算 stacks。 profiles 是任务类型档位（resolve-skills --profile）；referenceLineBudget 是参考文档的行数预算：已拆不动的先钉在现状，只许减不许增。",
+    "profiles": {
+      "feature": {
+        "skills": [
+          "*"
+        ],
+        "note": "全量：特性要读设计流程与边界值"
+      },
+      "bugfix": {
+        "skills": [
+          "backend",
+          "frontend",
+          "harness",
+          "deployment"
+        ],
+        "note": "修复只带命中栈 + harness 的评审纪律与部署排查；设计流程（边界值/需求模板）本次用不到"
+      },
+      "testonly": {
+        "skills": [
+          "*"
+        ],
+        "note": "补测试通常跨栈，保留全量"
+      },
+      "docs": {
+        "skills": [
+          "harness"
+        ],
+        "note": "只改文档时不加载业务栈 skill"
+      }
+    },
+    "maxReferenceLines": 150,
+    "referenceLineBudget": {
+      "harness/references/checklist.md": 573
+    }
   },
   "agents": {
     "enabled": [

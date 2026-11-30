@@ -70,6 +70,17 @@ mut() {
         const t = fs.readFileSync(p, "utf8");
         fs.writeFileSync(p, "> 素材来源：foo/bar@abc1234（MIT）\n\n" + t);
       ' ;;
+    overbudget)  # 参考文档越过行数预算（预算钉在现状：只许减不许增）
+      node -e '
+        const fs = require("fs");
+        const p = ".skills/harness/references/checklist.md";
+        fs.writeFileSync(p, fs.readFileSync(p, "utf8") + "\n追加一行\n追加两行\n");
+      ' ;;
+    dupref)      # 复制一份参考文档：同主题两份、行几乎全同
+      node -e '
+        const fs = require("fs");
+        fs.copyFileSync(".skills/backend/references/checklist.md", ".skills/backend/references/checklist-copy.md");
+      ' ;;
     *) echo "未知形态：$shape" >&2; return 1 ;;
   esac
 }
@@ -157,6 +168,10 @@ expect "外部素材声明了来源却没写 commit 锚" 1 "没写 commit 锚" "
 
 expect "外部素材带 commit 锚则放行" 0 "-" "mut upstream-sha"
 
+expect "参考文档超过行数预算" 1 "超过预算" "mut overbudget"
+
+expect "同主题两份参考（行重复 >80%）" 1 "行重复" "mut dupref"
+
 echo
 echo "resolve-skills 自测"
 
@@ -178,6 +193,12 @@ expect_resolve "范围外文件不加载 skill" "命中 0 个 skill" "-" \
   docs/01-requirements/a.md
 
 expect_resolve "非 git 仓库时 --diff 明确报错而非静默" "不是 git 仓库" "-" --diff
+
+# R7：章节行号与任务类型档位。没有这两条，references 只能是"命中即整份加载"。
+expect_resolve "--sections 打印章节行号区间" "§" "-" --sections backend/src/A.java
+expect_resolve "档位 bugfix 保留命中栈" "backend  v" "-" --profile bugfix backend/src/A.java
+expect_resolve "档位 docs 滤掉业务栈（并说明滤掉了谁）" "滤掉：backend" "-" --profile docs backend/src/A.java
+expect_resolve "未知档位报错而不是退回全量" "未知档位" "-" --profile nope backend/src/A.java
 
 echo
 printf '通过 %d，失败 %d\n' "$pass" "$fail"

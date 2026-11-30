@@ -15,7 +15,7 @@
 | /sr | `prompts/agents/spec-reviewer.md` | 规格审核 | 五项交叉一致性审核 FS（RS↔FS↔代码↔既有FS），输出分级意见。FS 完成后、编码前强制使用。 | docs/02-features/** |
 | /impl | `prompts/agents/coder.md` | 编码 | 按 TODO 与实现契约（FS/ADR/矩阵）编码。SR 审核通过后由编排器调用。 | ../TDasset/**<br>../TDasset/**<br>.ai/verify/** |
 | /test | `prompts/agents/test-engineer.md` | 测试工程 | 编排单测/边界值/定向验证/E2E，产出验证证据。各栈实现完成后使用。 | **/*.spec.*<br>**/*Test.java<br>.ai/verify/** |
-| /cr | `prompts/agents/code-reviewer.md` | 代码审查 | 提交前 checklist 审查 + MR comment 闭环。MR 创建后使用。 | docs/04-testing/**<br>.ai/review/** |
+| /cr | `prompts/agents/code-reviewer.md` | 代码审查 | 三段式抽样审查（规格 → 聚焦 CR → 修复复核），带预算墙。MR 创建后使用。 | docs/04-testing/**<br>.ai/review/** |
 | /retro | `prompts/agents/retro-ledger.md` | 复盘沉淀 | 任务关闭后复盘并沉淀经验为 skill 修订。release 完成后使用。 | retro/** |
 
 ## 建议启用顺序

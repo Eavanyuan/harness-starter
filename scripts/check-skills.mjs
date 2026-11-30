@@ -11,7 +11,7 @@
 //   3. stack 必须是 harness.config.json 里 stacks 的键
 //   4. 必备章节存在（Stage 0 / 硬规则 / 交付）
 //   5. references 列出的文件真实存在
-//   6. 单文件行数不超过上限（默认 200）
+//   6. 单文件行数不超过上限（默认 200；references 另有 maxReferenceLines / 逐文件预算）
 //   7. 不得引用其他 skill 的 SKILL.md（禁止级联）
 //   8. .ai/ 下出现的 required_skills 必须能解析到真实 skill
 //   9. 声明了外部素材来源的，必须写 commit 锚（owner/repo@<sha7+>）
@@ -28,12 +28,15 @@ const JSON_OUT = process.argv.includes('--json');
 
 const errors = [];
 const warns = [];
+/** 所有参考文档的行集合，供最后的"重复双份"判据用（R7）。 */
+const refLineSets = [];
 const err = (m) => errors.push(m);
 const warn = (m) => warns.push(m);
 
 const config = JSON.parse(readFileSync(join(ROOT, 'harness.config.json'), 'utf8'));
 const cfg = config.skills || {};
 const MAX_LINES = cfg.maxLines || 200;
+const REF_MAX = Number(cfg.maxReferenceLines || 150);
 // owner/repo@<7–40 位 hex>。只认十六进制，避免把邮箱、@test-anti-patterns 这类当锚。
 const SHA_ANCHOR = /@[0-9a-f]{7,40}\b/i;
 const REQUIRED_SECTIONS = cfg.requiredSections || ['## Stage 0', '## 硬规则', '## 交付'];
@@ -170,6 +173,20 @@ if (!existsSync(SKILLS_DIR)) {
         if (!n.endsWith('.md')) continue;
         const p = join(refDir, n);
         if (!statSync(p).isFile()) continue;
+        // 参考文档的行数预算（R7）：SKILL.md 有 200 行上限，references 以前完全不受限，
+        // 于是一份 checklist 长到 570 行、命中即整份进上下文。上限的意义不是"文件短好看"，
+        // 是"命中一次的成本有天花板"。
+        //
+        // 存量那份已经拆不动（573 行），预算就钉在现状：**只许减不许增**。
+        // 这比"写个 warn 等以后再说"强——后者在半年后只会得到 700 行和一条没人读的 warn。
+        const rel = `${dir}/references/${n}`;
+        const text = readFileSync(p, 'utf8').replace(/\n$/, '');
+        const rows = text.split(/\r?\n/);
+        const budget = Number((cfg.referenceLineBudget || {})[rel] ?? REF_MAX);
+        if (Number.isFinite(budget) && rows.length > budget) {
+          err(`${rel} ${rows.length} 行，超过预算 ${budget}${(cfg.referenceLineBudget || {})[rel] ? '（预算钉在现状：只许减不许增，拆完再降）' : '（按章节拆成多份 references）'}`);
+        }
+        refLineSets.push({ rel, set: new Set(rows.map((l) => l.trim()).filter(Boolean)) });
         // 只看头部：正文里提到某个仓库不算声明来源
         const head = readFileSync(p, 'utf8').split(/\r?\n/).slice(0, 15).join('\n');
         if (!/素材来源\s*[:：]/.test(head)) continue;
@@ -209,6 +226,27 @@ if (!existsSync(SKILLS_DIR)) {
     }
 
     report.push({ skill: dir, stack: fm.stack, lines, refs: refs.length, version: fm.version });
+  }
+}
+
+// 同名主题不得存在两份高度重复的参考文档（R7）。
+//
+// 拆分 reference 时最常见的走法：复制一份、改几行、两份各自继续长。它们不会报错，
+// 只会在一份改了另一份没改时让人按旧的做事。阈值 80% 用"较短那份的覆盖率"：
+// 一份 200 行里 170 行来自另一份，就已经是复制而不是巧合。
+for (let i = 0; i < refLineSets.length; i++) {
+  for (let j = i + 1; j < refLineSets.length; j++) {
+    const a = refLineSets[i];
+    const b = refLineSets[j];
+    const small = a.set.size <= b.set.size ? a : b;
+    const big = small === a ? b : a;
+    if (small.set.size < 20) continue; // 太短的清单天然高度重合（都是表头），不作判据
+    let hit = 0;
+    for (const line of small.set) if (big.set.has(line)) hit++;
+    const ratio = hit / small.set.size;
+    if (ratio > 0.8) {
+      err(`${small.rel} 与 ${big.rel} 有 ${Math.round(ratio * 100)}% 的行重复 —— 同主题只留一份（拆片只写差异，共同流程留在共用片）`);
+    }
   }
 }
 

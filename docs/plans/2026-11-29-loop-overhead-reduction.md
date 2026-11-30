@@ -1,11 +1,12 @@
 # 方案：把门禁从「记录正确」改成「决策吞吐」
 
 - 日期：2026-11-29
-- 状态：**批 1（R10+R1）、批 2（R3+R9）、批 3 的 R5 已落地（2026-11-30）；R4/R6 与批 4（R2/R7/R8）未开工**
+- 状态：**10 条全部落地（2026-11-30）：批 1（R10/R1）、批 2（R3/R9）、批 3（R5/R4/R6）、批 4（R2/R7/R8）；R6 的日志分目录一项明确未做（见第 7 节）**
 - 进度以第 7 节「实施记录」为准。这一行曾被写成"待评审（未动工）"，而同一文件里
   批 1/批 2 的实施记录已经写到 11-30——状态行与正文打架，下一个人只会重读一遍方案。
-- 10 条的真实完成度：完整 2（R1、R5）、带已修 bug 1（R10）、接线补齐 2（R3/R9，2026-11-30）、
-  未动 5（R2/R4/R6/R7/R8）
+- 10 条的真实完成度：完整 4（R1、R4、R5、R6 的判据部分）、带已修 bug 1（R10）、
+  接线补齐 2（R3/R9）、按计划收窄 2（R2 未改 close/doctor；R7 未拆 573 行那份）、
+  R8 落在 agent 定义上（没有运行时可验证的"预算墙"）——逐条的偏离写在 §7
 - 依据：TDasset `tda.*` 配置键修复任务收官复盘（总时长约 5.5h，其中真正写代码 1h）
 - 范围：harness-starter 自身（旁挂仓），不含产品仓代码
 
@@ -507,3 +508,72 @@ fail-closed（挡），并让 `checkStage()` 显式报错——否则人看到�
 理由：这些是历史任务的记录，把 v3 写回它们等于声称"它们在 v3 下运行过"，而实际判据从未作用于
 它们；兼容层的成本是读代码时多想一层，改写 provenance 的成本是不可逆的。新任务一律由 `init`
 写成 v3。老任务若重开，按 1 → 2 迁移注释里的做法手动把 `acceptance_required` 翻成 true。
+
+---
+
+### 批 3 之二：R4 state 只由程序写 — 2026-11-30 已落地
+
+`scripts/lib/cli/state.mjs`，8 个动词（todo add / todo done / gate / blocker add /
+blocker resolve / issue add / wbs gen / fmt）。三条保证都在测试里各有用例守着：
+
+- **同一把尺**：直接调 `verify.mjs` 的 `checkStage / validateTodos / checkStageExit /
+  checkRetroLanding / checkTaskTraceability`。但只拦**这次写入新引入的**失败——
+  存量 state 里的历史红归 doctor；在这里一律拦死，人就学会绕过 CLI，等于回到手改。
+- **原子写 + 锁住读-改-写**：一开始只锁了 rename，并发用例当场抓出问题——两个
+  `todo add` 各读同一份旧 state，后写的把先写的静默吞掉（T2 消失，文件仍是合法
+  JSON，没有任何判据会红）。原子性解决"半份文件"，不解决"丢失更新"。
+- **键序固定**：`meta → stage → stage_history → artifacts → todos → blockers →
+  gate_result → deviations → known_issues`。两处故意不排序：`stage_history`（时间信息）、
+  `blockers`（被 `resolve <序号>` 指认）。方案的"数组按 id 排序"在这里对了一半。
+
+`wbs gen` 是这条链的延伸：WBS 变成 `state.todos` 的**视图**。`spec_ref` 只投影不编造——
+生成器编一个 `fs#§1` 出来，等于亲手制造"悬空任务"，而那正是这一列要防的东西；
+缺了写 `—` 并告警。
+
+自测 `test/state-cli.test.sh` 49 例。**没做的**：把 51 个存量 state 批量迁到 v3 并改用
+CLI 重写——不改写历史记录的来源，与 R5 的判断一致。
+
+### 批 3 之三：R6 证据按 scope 计新鲜度 — 2026-11-30 已落地（判据部分）
+
+`verify-run.sh` 在日志头写 `# scope:`（从跑之前的 diff 推，含未跟踪文件，按目录聚成
+glob）；`verify.mjs` 的 `parseLogScope()` 读到它就把"新鲜"从"时间"换成"改动是否落在这片地"。
+没有这一行的老日志一分不变。
+
+配套 `locateEvidence()`：声明路径不存在时按扁/嵌互推找同名日志；多份同名且不知道任务
+归属时判**歧义**，不猜——猜错等于借用别人的证据。这一条是给"日志按任务分目录"预留的
+兼容层，而分目录这件事**本次没做**，理由是它牵着三个按扁平目录 glob 的消费方
+（`doctor`、`architect-check`、`verify-rotate`），其中两个不在本次授权范围内；只改
+`verify-run.sh` 会让那三处静默漏读。要么同时改三处，要么不做——选后者，留给单独一步。
+
+自测 `test/evidence-scope.test.sh` 12 例。
+
+### 批 4：R2 门禁作用域 / R7 技能最小集 / R8 评审抽样器 — 2026-11-30 已落地
+
+**R2** 的核心是把"挡不挡"从 `pass` 解耦出来：`gateCheckBlocks()` 是唯一判定
+（`scope diff` + `blocking` + `verdict fail`），`blockingGateChecks()` 是唯一过滤，
+`stageGate()` 与 `state gate` 都读它。缺省按最严解释，所以既有 `{name, pass}` 记录行为不变。
+`stageGate()` 多返回一个 `noted`：**不阻断但没通过**的项单独列出来——混进失败会让门禁
+永远红，混进通过又让人以为查干净了。`known` 靠 `known_issues[].fingerprint` 命中。
+**偏离**：方案说"close 与 doctor 共用清零口径"，实际两处都没消费 `gate_result.checks`
+（close 是直接跑全量 gate，doctor 不判门禁），所以只接到 `resume --advance` 与 CI 已有的
+`stageGate` 路径上。没有为了"共用"去造两个假消费点。
+
+**R7** 做了两件、没做一件。做了：`resolve-skills --sections` 给每份参考文档的章节行号
+（570 行的 checklist 从此可以只读相关那几节，正文不动）；`--profile bugfix|feature|testonly|docs`
+按任务类型给最小集，**未知档位直接报错而不退回全量**（退回全量等于档位没生效）。
+`check-skills` 加两条判据：参考文档行数预算（默认 150；`harness/references/checklist.md`
+钉在 573，**只许减不许增**）、同主题两份文档行重复 >80% 判错。没做：把那份 573 行按
+`ci-bash / ci-windows / ci-common` 拆开——那是内容工作，需要逐节判断哪一行属于哪一份，
+拆错会丢知识；预算墙先堵住"继续长"，拆分单独排期。
+
+**R8** 落在 `agents/code-reviewer.agent.md`：三段协议（规格 ≤8min / 聚焦 CR ≤15min /
+修复复核 ≤6min）、预算墙（到点出「未覆盖清单」）、不重跑已跑过的验证（改为抽查证据并写进
+报告）、必须自己落盘 `.ai/review/CR-*.md` 且只回 ≤20 行摘要、结论带 scope 并用 `state gate` 落状态。
+**边界说清楚**：这些是 agent 定义里的约束，仓库里没有运行时能验证"它真的 8 分钟就停"，
+所以没有 `test/*.test.sh` 能证明它生效——能验的只有"定义里有这几条"。`test:agents` 验的是
+生成产物与源一致，不是条款被执行。
+
+### 顺带：gate-parallel 的注释不再写段数
+
+原注释写"34 段"，实际早就是 46 段（现在 47）。一个没人维护的数字比没有数字更坏：
+它让读的人以为自己知道规模。改成"段数以 `npm run gate` 启动那一行打印的为准"。
