@@ -31,7 +31,7 @@
 
 ```bash
 node scripts/harness-cli.mjs state todo add T1 --text "解析参数" --acceptance "空参返回全量"
-node scripts/harness-cli.mjs state todo done T1 --verify-log .ai/verify/<task>/T1.log \
+node scripts/harness-cli.mjs state todo done T1 --verify-log .ai/verify/T1.log \
      --tests pass --ooda audit --compile --feature-complete --quality-clean
 node scripts/harness-cli.mjs state gate cr_blockers --scope diff --verdict fail
 node scripts/harness-cli.mjs state fmt

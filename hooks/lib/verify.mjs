@@ -213,6 +213,73 @@ export function parseLogTask(head) {
 }
 
 /**
+ * 解析证据的作用域（R6）：`# scope: a/**,b/**` → ['a/**','b/**']，无此行 → null。
+ *
+ * 窗口放到 10 行：scope 排在 exit_code / task / tests / test-selection 之后，
+ * 5 行窗口罩不住。**解析不到就返回 null**，调用方据此保持旧的 72h/mtime 口径——
+ * 老日志不该因为新判据而改变含义。
+ */
+export function parseLogScope(head) {
+  for (const line of String(head || '').split('\n').slice(0, 10)) {
+    const m = line.match(/^#\s*scope:\s*(.+?)\s*$/);
+    if (m) {
+      const globs = m[1].split(',').map((s) => s.trim()).filter(Boolean);
+      return globs.length ? globs : null;
+    }
+  }
+  return null;
+}
+
+/**
+ * 证据文件的定位：优先声明的路径，找不到再按 `<task>` 目录互推（扁 ↔ 嵌）。
+ *
+ * 为什么要这一步：日志路径从 `.ai/verify/<id>.log` 演进到按任务分目录时，
+ * 存量 51 个任务的 `verify.log_path` 全是扁的。它们的文件还在，所以扁路径直接命中；
+ * 但一旦某条被重跑、证据落到新位置，声明就与事实分叉了——那时要么改声明（改写历史），
+ * 要么兜底查找（多一层兼容）。选后者，与 R5「不动历史记录的来源」同一条判断。
+ *
+ * 两边都在时取**较新的那一份**：证据问的是"最近一次真跑过没有"，
+ * 而不是"当初登记的路径上有没有一份文件"。
+ */
+export function locateEvidence(repo, logPath, task) {
+  const declared = resolve(repo, logPath);
+  const base = String(logPath).split('/').pop();
+  const cands = [declared];
+  const addDir = (dir) => {
+    const p = resolve(repo, dir, base);
+    if (!cands.includes(p)) cands.push(p);
+  };
+  const slug = String(task || '').trim();
+  if (base && slug && !slug.includes('/') && !slug.includes('..')) {
+    addDir(join('.ai/verify', slug)); // 扁 → 嵌
+    addDir('.ai/verify');            // 嵌 → 扁
+  } else if (base) {
+    // 不知道任务时，两个方向都探一遍：扁 ↔ 嵌。候选多于一个就判歧义（见下），
+    // 不猜"大概是哪个任务的那份"——猜错等于借用别人的证据，比判失败更糟。
+    addDir('.ai/verify');
+    try {
+      for (const e of readdirSync(join(repo, '.ai/verify'), { withFileTypes: true })) {
+        if (e.isDirectory()) addDir(join('.ai/verify', e.name));
+      }
+    } catch { /* 目录不存在：只剩声明那一条 */ }
+  }
+  const found = [...new Set(cands)].filter((p) => existsSync(p));
+  if (!found.length) return { abs: declared, rel: logPath, found: false, candidates: [] };
+  // 已声明的路径存在就用它：声明与事实一致时不该因为"别处更新"就换证据。
+  // 只有在声明失效（不存在）时才走兜底，并取最新的那一份。
+  if (existsSync(declared)) return { abs: declared, rel: logPath, found: true, candidates: found };
+  const newest = found.reduce((a, b) => (statSync(b).mtimeMs > statSync(a).mtimeMs ? b : a));
+  return {
+    abs: newest,
+    rel: relative(repo, newest).split(sep).join('/'),
+    found: true,
+    fallback: true,
+    ambiguous: found.length > 1,
+    candidates: found,
+  };
+}
+
+/**
  * #17（实测：同一事实三个版本 27/6/16，谁也无法对账）：
  * audit.tests 写了 N/M 形态时，日志头的 `# tests: total=T` 必须能对上（M === T）。
  * 旧日志没有计数行则跳过（不追溯存量）；新日志由 verify-run.sh 从 surefire-reports
@@ -444,10 +511,20 @@ export function checkVerify(todo, repo, opts = {}) {
   if (!v || !v.log_path) {
     return { ok: false, reason: '缺少 verify.log_path（没有证据就不算完成）' };
   }
-  const abs = resolve(repo, v.log_path);
-  if (!existsSync(abs)) {
+  // 定位而不是直接 resolve：扁/嵌两种布局互为兜底（见 locateEvidence）。
+  // 路径演进不该让一条"声明写岔了、文件其实在"的证据变成红——那只会催生改数据。
+  const located = locateEvidence(repo, v.log_path, opts.task);
+  if (!located.found) {
     return { ok: false, reason: `verify 日志不存在：${v.log_path}` };
   }
+  if (located.ambiguous) {
+    const names = located.candidates.map((p) => relative(repo, p)).join('、');
+    return {
+      ok: false,
+      reason: `声明的证据路径 ${v.log_path} 不存在，而 .ai/verify 下有多份同名日志（${names}）—— 分不清属于哪个任务，先跑一次并用 state todo done 写回真实路径`,
+    };
+  }
+  const abs = located.abs;
 
   const head = readHead(abs);
   const code = parseExitCode(head);
@@ -499,9 +576,9 @@ export function checkVerify(todo, repo, opts = {}) {
     if (outside.length) {
       console.log(`[verify] 提示（不判失败）：${outside.length} 个声明文件在仓外（旁挂目标仓）——CI checkout 无从核实，按本地证据链口径` );
     }
-    const tracked = gitTracked(repo, v.log_path);
+    const tracked = gitTracked(repo, located.rel);
     if (tracked === false) {
-      return { ok: false, reason: `${v.log_path} 未入库（证据必须随代码提交，git 里查不到就等于没跑）` };
+      return { ok: false, reason: `${located.rel} 未入库（证据必须随代码提交，git 里查不到就等于没跑）` };
     }
     return { ok: true, reason: 'ok（CI 口径：存在 + exit_code=0 + 已入库）' };
   }
@@ -524,6 +601,23 @@ export function checkVerify(todo, repo, opts = {}) {
   // 这样 clone 的毫秒级乱序不再误报，而"改完提交了却没重跑"（分钟级以上）照样拦得住。
   const dirty = gitStatusEntries(repo);
   const dirtyRel = new Set(dirty.map((e) => e.path));
+
+  // 证据作用域（R6）：日志头声明了 `# scope:` 时，"新鲜"由**改动是否落在同一片地**决定，
+  // 不再由全局 mtime / 72h 时效决定。
+  //
+  // 旧口径的误伤是实测过的：改一个前端注释，昨天跑绿的后端证据立刻"早于最后一次源码修改"；
+  // 而跨栈任务里两边都改过时，任何一份单栈证据都必然被判过期，于是人开始不重跑就标完成。
+  // 作用域让"没碰过的那一侧"继续有效，只把真正相关的那份判过期——这不放宽标准，
+  // 是把标准从"时间"换成"范围"。
+  //
+  // 只对**新日志**生效（头里有 scope 行）；老日志行为一分不变。
+  const declaredScope = parseLogScope(head);
+  if (declaredScope && dirty.length) {
+    const touched = dirty.map((e) => e.path).filter((f) => declaredScope.some((g) => globToRe(g).test(f)));
+    if (!touched.length) {
+      return { ok: true, reason: `ok（本次改动不在证据 scope 内：${declaredScope.join(', ')}）` };
+    }
+  }
   const globs = stackSourceGlobs(config);
   const graceMs = Math.max(0, Number(gates.verifyFreshnessGraceSec ?? 120)) * 1000;
 

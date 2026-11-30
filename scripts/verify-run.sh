@@ -8,8 +8,9 @@
 #   bash scripts/verify-run.sh --task tda-config --select backend T1 -- …  # 也可两者并用
 #
 # 日志写到 .ai/verify/<id>.log，头部固定 5 行（另有可选的 # task / # tests /
-# # test-selection），供 hooks/lib/verify.mjs 机器校验（exit_code 只认前 5 行，
-# 别把这行挤出去）。
+# # test-selection / # scope），供 hooks/lib/verify.mjs 机器校验（exit_code 只认前 5 行，
+# 别把这行挤出去）。可选项一律排在 5 行之后——`# tests` 现在是第 6 行也没关系，
+# 因为 parseExitCode 只扫前 5 行、而 tests/scope 的解析窗口各自放宽。
 #
 # 头部之后分三段（顺序固定，别调）：
 #   1) suite summary —— 永不截断。只留结论行（"结果：N 通过，M 失败"）与套件名，
@@ -105,6 +106,39 @@ if ! git diff --quiet HEAD -- . ':(exclude).ai' 2>/dev/null; then
   HEAD_COMMIT="unknown"
 else
   HEAD_COMMIT="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+fi
+
+# 证据作用域（R6，2026-11-30）：这条证据覆盖哪些目录，从"跑之前的 diff"推出来。
+#
+# 为什么要有它：旧口径用 72h 时效 + mtime 判新鲜，而 mtime 是全局的——改一个前端
+# 注释，昨天跑绿的后端证据立刻"过期"；反过来，只改了后端时前端证据也不该被拖下水。
+# scope 把"新鲜"从"时间"改成"有没有碰过同一片地"：改的地方与 scope 不相交 = 证据仍新鲜。
+#
+# 存成逗号分隔的 glob（`<目录>/**`），由 hooks/lib/verify.mjs 用与写入屏障同一个
+# globToRe 解析——两边各写一份 glob 语义，`a/**/b` 就会在一边成立另一边不成立。
+# 只取目录不取具体文件：文件级 scope 会让"同目录新增一个文件"判成不相交，那正是该重跑的情形。
+SCOPE=""
+if git rev-parse --git-dir >/dev/null 2>&1; then
+  # 未跟踪文件也要算：只取 `git diff HEAD` 会让"整条 TODO 全是新增文件"的任务拿到空 scope，
+  # 于是又退回全局口径——一个只在特定任务形态下静默失效的判据，比没有更糟。
+  SCOPE="$({ git diff --name-only HEAD -- . ':(exclude).ai' 2>/dev/null; git ls-files --others --exclude-standard -- . ':(exclude).ai' 2>/dev/null; } | node -e '
+    let s = "";
+    process.stdin.on("data", (d) => { s += d; }).on("end", () => {
+      const counts = new Map();
+      for (const line of s.split("\n")) {
+        const p = line.trim();
+        if (!p) continue;
+        const i = p.lastIndexOf("/");
+        const dir = i < 0 ? p : p.slice(0, i);
+        counts.set(dir, (counts.get(dir) || 0) + 1);
+      }
+      const globs = [...counts.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, 6)
+        .map(([dir]) => (dir.includes("/") || !dir.includes(".") ? dir + "/**" : dir));
+      process.stdout.write(globs.join(","));
+    });
+  ' 2>/dev/null || true)"
 fi
 
 mkdir -p .ai/verify
@@ -300,6 +334,9 @@ fi
   fi
   # 选测在 # tests 之后：parseExitCode 只扫前 5 行，插到前面会把 exit_code 挤出窗口。
   [ -n "$SELECTION" ] && echo "# test-selection: ${SELECTION}"
+  # 作用域同理放在 5 行窗口之外（exit_code 仍是第 4 行）。verify.mjs 只在"声明了 scope"
+  # 时才改判新鲜度；旧日志没有这一行，行为一分不变。
+  [ -n "$SCOPE" ] && echo "# scope: ${SCOPE}"
   # 摘要段的位置是硬约束：# tests 之后、output 之前。
   # parseExitCode 只扫前 5 行、checkAuditTestsMatch 只在前 4000 字节里找 `# tests`，
   # 插在这里两个口径都不动；插到头部前面就会把 exit_code 挤出窗口。
