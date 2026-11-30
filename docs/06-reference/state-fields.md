@@ -32,9 +32,34 @@
 | `stage` | 判据 | `verify.mjs: checkStage()` — 必须是 `rs → adr → fs_review → wbs → impl → review → ci → retro → done` 之一 |
 | `stage_history` | 判据 | `checkStage()`（跳阶须记 `waived_by`）、`ci-verify`（`waived` 须记名） |
 | `todos` | 判据 | `validateTodos()` / `checkStageTodoClosure()`（impl 收尾）/ `checkStageExit()`（done 收尾） |
-| `blockers` | 判据 | `resume`（三档分诊、决策齐全性：`decision` + `resolved_by` + `resolved_at`） |
+| `blockers` | 判据 | `resume`（三档分诊、决策齐全性：`decision` + `resolved_by` + `resolved_at`、`blocks_phase` 按阶段阻断）、`checkStageExit()`（done 收尾时未决必挡）、`checkStage()`（`blocks_phase` 枚举闭合） |
 | `gate_result` | 判据 | `stageGate()` — `resume --advance` 要求**本阶段**且全 pass；CI 只判"记下来的失败项" |
 | `artifacts` | **索引** | `artifactIndex()` — `resume` 打印存在性，**不参与 exit code**。唯一例外：`artifacts.retro`（2026-11-11 起）——`checkRetroLanding()` 拿它当 retro 落盘证据，必须在 `retro/` 下且存在；未声明时按 `retro/<slug>*.md` 兜底找。生效范围由 `gates.retroCheckFromDate` 控制（存量不追溯） |
+
+## blockers[]
+
+一条未决问题（决策、缺能力、环境问题）。`resolved: true` 之后不再参与任何判定。
+
+| 字段 | 等级 | 说明 |
+|---|---|---|
+| `resolved` | 判据 | 唯一的"已解决"开关。只认布尔真值 |
+| `type` | 判据 | `human_decision` 才走三档分诊（`triage`）；其余类型一律视为必须处理 |
+| `blocks_phase` | 判据 | **这条问题最晚必须在哪个阶段前定下来**（schema v3）。从该阶段起往后每阶段都挡；**不写 = 任何阶段都挡**（旧行为）。写 `"done"` 表示"收尾前必须定、但不挡评审"。非法值一律按"挡"处理（fail-closed），并由 `checkStage()` 报错 |
+| `question` / `options` / `recommendation` | 判据 | `resume` 的决策单渲染与 `parseDecision` 校验（选项必须能被编号或全文命中） |
+| `defer_until` / `blocking:false` / `default_ok` | 判据 | `triage()` 的第二轴：可以先干再定 / 按建议默认。与 `blocks_phase` 是**与**关系——任一成立就不挡当下 |
+
+两个轴的差别值得说清，它们回答的不是同一个问题：
+
+- `blocks_phase` 是**阶段**问题：「到哪一步之前必须定」
+- `triage` 是**授权**问题：「这件事现在需要人拍板吗」
+
+所以 `blocks_phase: "done"` + `triage: block` 是合法组合：必须由人定，但可以等收尾时定。
+到 `done` 时它必然追上来——`blocks_phase` 不是免检通道，链尾之后没有下一阶段。
+
+有一处缺省值踩过坑，记在这里：最初把"没写 `blocks_phase`"当作 `"impl"`，理由是"和旧行为
+一样"。其实只对 impl 之后成立——`rs / adr / fs_review / wbs` 都排在 impl 前面，那些阶段
+登记的老 blocker 会突然不再阻断，等于给存量任务集体免检。所以缺省的语义必须是**无条件**，
+不能借用链上任何一个阶段。
 
 ## meta
 

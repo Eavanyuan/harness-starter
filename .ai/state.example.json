@@ -1,6 +1,6 @@
 {
   "meta": {
-    "schema_version": 2,
+    "schema_version": 3,
     "task": "example-feature",
     "task_type": "feature",
     "acceptance_required": true,
@@ -114,6 +114,7 @@
   "blockers": [
     {
       "type": "human_decision",
+      "blocks_phase": "impl",
       "question": "筛选条件为空时是返回全量还是空列表？",
       "options": [
         "返回全量（沿用旧行为）",

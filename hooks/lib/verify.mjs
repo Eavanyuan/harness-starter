@@ -49,7 +49,7 @@ export const OODA_STAGES = ['observe', 'orient', 'decide', 'act', 'audit'];
  * 注意：migrate 只产出"校验视图"，hook 不改写落盘内容——缺 schema_version 的
  * 存量 state 按链首（0）升级后校验，磁盘上一个字节都不动。
  */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 const MIGRATIONS = {
   // 0 → 1：任务类型与追溯字段（change/bugfix 双入口）。只补默认值，不删既有字段。
@@ -69,6 +69,19 @@ const MIGRATIONS = {
     }
     return s;
   },
+  // 2 → 3：blocker 增加 blocks_phase（这条阻断最晚必须在哪个阶段前定下来）。
+  //
+  // 为什么需要它：`blockers[]` 以前只有 resolved 布尔，于是"收尾前必须定、但不挡评审"
+  // 这类问题没有表达方式——它要么立刻卡住当前阶段，要么只能不登记。实测代价：许可证问题
+  // 登记在案，TODO 全完、却没有可推迟的锚点，流程卡在 impl 等人。
+  //
+  // **这个迁移故意什么都不写**，理由值得留在这里：
+  // 方案原写"老条目补 blocks_phase: 'impl'，语义不变"。实测不成立——impl 排在
+  // rs/adr/fs_review/wbs 之后，补 impl 等于宣布"这些阶段上登记的老 blocker 不必再挡"，
+  // 存量任务集体免检，`test:harness-cli` 的「回填决策后仍待决 → exit 3」直接翻绿抓出来。
+  // 所以 v3 的缺省语义定为"无条件挡"（见 blocksAt），迁移无需搬运任何数据：
+  // 版本号只用来声明"可能读到一个新字段"，不用来改写判定。
+  2: (s) => s,
 };
 
 export function migrate(state) {
@@ -672,6 +685,32 @@ export const STAGE_NEXT = Object.fromEntries(STAGE_CHAIN.slice(0, -1).map((s, i)
 export const STAGE_INDEX = Object.fromEntries(STAGE_CHAIN.map((s, i) => [s, i]));
 
 /**
+ * 未决 blocker 在给定阶段是否构成阻断。
+ *
+ * 语义：`blocks_phase` = 这条问题**最晚必须在哪个阶段前定下来**，从该阶段起往后每阶段都挡。
+ * 于是"收尾前必须定、但不挡评审"写成 `blocks_phase: "done"`——评审照跑，人和流程状态一致。
+ *
+ * **没写 `blocks_phase` = 任何阶段都挡**（旧行为）。这里踩过一次：最初把缺省当 `impl`，
+ * 看起来"和旧行为一样"，其实只对 impl 之后成立——rs/adr/fs_review/wbs 都排在 impl 前面，
+ * 那些阶段上登记的老 blocker 会突然不再阻断，等于给存量任务集体免检。
+ * test:harness-cli 的「回填一条决策后仍待决 → exit 3」当场把它抓了出来（实际 exit 0）。
+ * 结论：缺省的语义必须是"无条件"，不能借用链上某个阶段。
+ *
+ * 非法值按"挡"处理（fail-closed）而不是放行：拼错阶段名（`dnone`）在比较里会静默为 false，
+ * 等于给 blocker 发了一张永久免检——这正是 TODO_STATUSES 那条注释警告的
+ * "拼错的枚举被当成未完成/不存在"。挡错了人会来改，放行了没人会回来查。
+ */
+export function blocksAt(blocker, stage) {
+  if (!blocker || blocker.resolved) return false;
+  const ph = blocker.blocks_phase;
+  if (ph === undefined || ph === null || ph === '') return true;
+  const anchor = STAGE_INDEX[ph];
+  const cur = STAGE_INDEX[stage];
+  if (anchor === undefined || cur === undefined) return true;
+  return cur >= anchor;
+}
+
+/**
  * 已退休的阶段链序 —— 判"是否相邻"时一并认。
  *
  * 为什么要它：2026-11-02 把 `wbs` 从 `fs_review` 之前挪到了之后。存量 state 的
@@ -749,6 +788,20 @@ export function checkStage(state) {
       rule: 'stage',
       reason: `meta.flow_tier 非法：${JSON.stringify(meta.flow_tier)}（合法值：${FLOW_TIERS.join(' / ')}）`,
     });
+  }
+  // blocker 的阶段锚点必须闭合：拼错会让 blocksAt 退回 fail-closed 一律挡，
+  // 但人看到的将是"明明标了 done 怎么还挡"——真正的原因（拼错）被症状盖住了。
+  for (const b of Array.isArray(state.blockers) ? state.blockers : []) {
+    if (!b || typeof b !== 'object') continue;
+    const ph = b.blocks_phase;
+    if (ph === undefined || ph === null) continue; // 缺省按 impl，不报错（存量迁移也走这条）
+    if (!STAGE_CHAIN.includes(ph)) {
+      failures.push({
+        id: b.id || '(blocker)',
+        rule: 'stage',
+        reason: `blockers[].blocks_phase 非法：${JSON.stringify(ph)} —— 合法值只有 ${STAGE_CHAIN.join(' → ')}；拼错会被当成"现在就挡"`,
+      });
+    }
   }
   // 中途改档（复审抓回）：flow_tier 是建任务时定的档，后续改它 = 重写门禁条件。
   // 最典型的洗白：M 档任务做到 review 后改成 S，用折叠直达 done。init 落 init_flow_tier
@@ -994,6 +1047,19 @@ export function checkStageExit(state, repo = null) {
   const failures = [];
   const todos = state.todos || [];
   const meta = state.meta || {};
+
+  // 未决 blocker 在 done 必须清零。done 的含义是"这条线结束了"，带着一条未决问题标 done，
+  // 等于把自己的记忆当成别人的结论。blocks_phase 不是逃逸通道：它只决定"从哪一阶段开始挡"，
+  // done 是链尾，任何没被 resolve 的项在这里都追上来。
+  // 存量核对过（2026-11-30）：51 个任务里未决 blocker 为 0，这条不会碰红任何历史任务。
+  for (const b of Array.isArray(state.blockers) ? state.blockers : []) {
+    if (!blocksAt(b, state.stage)) continue;
+    failures.push({
+      id: b.id || '(blocker)',
+      rule: 'stage',
+      reason: `收尾时仍有未决 blocker ${b.id || ''}：${String(b.question || '(未写问题)').slice(0, 60)} —— 先 resolve 再收尾；它若属于后继任务，就从这条 state 里移出去`,
+    });
+  }
 
   // S 档收尾折叠的另一半（P2-①）：跳过了 ci 阶段停留，"流水线绿"必须有仓内等价物——
   // 任一 verify 日志的 cmd 含 npm run gate。我们判不了"CI 真绿"，但能判

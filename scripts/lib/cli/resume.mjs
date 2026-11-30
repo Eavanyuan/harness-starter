@@ -33,6 +33,7 @@ import {
   artifactIndex,
   STAGE_NEXT,
   SCHEMA_VERSION,
+  blocksAt,
   formatFailures,
 } from '../../../hooks/lib/verify.mjs';
 import {
@@ -321,8 +322,13 @@ export function cmdResume(target, slug, opts) {
 
   // 阻断只算"必须现在定"的档：defer_until / default_ok 的项本来就允许先干再定，
   // 把它们也算进阻塞，等于三档分诊白做——屏幕分了档，判定还按一档算。
+  //
+  // 第二个轴是阶段（blocks_phase）：一条问题可以声明"最晚在 done 前定"，于是
+  // impl/review/ci 照跑。两个轴是"与"关系——分诊说可以缓、或者阶段还没到，任一成立就不挡当下。
   const stillOpen = (state.blockers || []).filter((b) => !b.resolved);
-  const blockingNow = stillOpen.filter((b) => b.type !== 'human_decision' || triage(b) === 'block');
+  const blockingNow = stillOpen.filter(
+    (b) => blocksAt(b, state.stage) && (b.type !== 'human_decision' || triage(b) === 'block')
+  );
   const deferredNow = stillOpen.filter((b) => !blockingNow.includes(b));
 
   const gateReady = gate.evaluated && gate.failed.length === 0;
@@ -373,9 +379,15 @@ export function cmdResume(target, slug, opts) {
     console.log(`\n  仍卡在：${parts.join(' ＋ ')}。`);
   }
   if (deferredNow.length) {
-    console.log(
-      `  可稍后定：${deferredNow.length} 项（${deferredNow.map((b) => b.id).join('、')}）—— 不挡推进，但别忘了回来填。`
-    );
+    // 带上各自的阶段锚点：只说"可稍后定"会让人以为可以永远不定，
+    // 而 blocks_phase=done 的项在收尾时必然回来挡——提前讲清它哪天会追上来。
+    const why = deferredNow
+      .map((b) => {
+        const tag = b.blocks_phase && b.blocks_phase !== 'impl' ? `→${b.blocks_phase} 前` : '';
+        return tag ? `${b.id}(${tag})` : b.id;
+      })
+      .join('、');
+    console.log(`  可稍后定：${deferredNow.length} 项（${why}）—— 不挡当前阶段，但到了各自锚点会回来挡。`);
   }
 
   // ---- 落盘 ----

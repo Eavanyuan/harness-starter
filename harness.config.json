@@ -327,7 +327,7 @@
       "testOne": "cd ../TDasset && pnpm --dir frontend exec vitest run <file>"
     },
     {
-      "id": "backend",
+      "id": "tdc-backend",
       "dir": "../TDC",
       "srcGlob": "**/src/main/java/**/*.java",
       "lint": "cd ../TDC && JAVA_HOME=\"${TDC_JAVA_HOME:-${JAVA_HOME:?需要 JDK 11}}\" ${MVN:-mvn} -q validate",

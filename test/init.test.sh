@@ -37,9 +37,12 @@ ok=0
 node -e 'const s=require("./.ai/tasks/selftest-ok/state.json");process.exit(s.meta.task==="selftest-ok"&&s.stage==="rs"&&s.meta.flow_tier==="M"?0:1)' || ok=$?
 check "state.json 合法且字段正确（起始阶段在链上=rs）" 0 "$ok"
 
-# schema v2：新任务必须自带 acceptance_required=true，否则新任务从一开始就豁免了新判据。
-node -e 'const s=require("./.ai/tasks/selftest-ok/state.json");process.exit(s.meta.schema_version===2&&s.meta.acceptance_required===true?0:1)' || ok=$?
-check "新档写 schema_version=2 且 acceptance_required=true" 0 "$ok"
+# 新任务必须自带 acceptance_required=true，否则新任务从一开始就豁免了新判据。
+# 版本号从判据源读，不写死：写死的数字每次升 schema 都会假红，而假红的测试
+# 迟早被改成"和当前代码一致"，从此不再证明任何东西。
+WANT_V=$(node --input-type=module -e "import {SCHEMA_VERSION} from '$HERE/hooks/lib/verify.mjs'; console.log(SCHEMA_VERSION);")
+node -e 'const s=require("./.ai/tasks/selftest-ok/state.json");process.exit(String(s.meta.schema_version)===process.argv[1]&&s.meta.acceptance_required===true?0:1)' "$WANT_V" || ok=$?
+check "新档写 schema_version=${WANT_V}（= SCHEMA_VERSION）且 acceptance_required=true" 0 "$ok"
 
 echo "== 2. 重复初始化 → 不覆盖 =="
 bash "$HERE/scripts/init-harness.sh" selftest-ok M >/dev/null 2>&1

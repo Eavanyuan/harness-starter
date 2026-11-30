@@ -67,6 +67,21 @@ const templateMode = (config.project && config.project.name) === PLACEHOLDER_NAM
 import { allStacks } from './lib/analyzer.mjs';
 const stacksArr = allStacks(config);
 if (stacksArr.length === 0) err('stacks/projects 为空 —— coder 不知道该改哪个目录');
+// id 必须唯一：所有消费方都是 `projects.find(p => p.id === id)`，重名时只有第一条可达，
+// 后来的条目**永远取不到**且没有任何报错——它不是坏配置，是静默失效的配置。
+// 实测：TDasset 与 TDC 都叫 backend 时，`--project backend` 永远命中 TDasset，
+// TDC 的一套命令形同不存在，直到有人手动比对才被发现。
+{
+  const seen = new Map();
+  for (const s of stacksArr) {
+    const id = s.id || 'unknown';
+    if (seen.has(id)) {
+      err(`projects[].id 重复："${id}" 出现多次（${seen.get(id)} 与 dir=${s.dir}）—— 只有第一条可达，后面的条目永远取不到。改成唯一 id 并同步所有 --project 调用`);
+    } else {
+      seen.set(id, `dir=${s.dir}`);
+    }
+  }
+}
 let stackMissing = 0;
 for (const s of stacksArr) {
   const name = s.id || 'unknown';

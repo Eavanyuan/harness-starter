@@ -172,7 +172,7 @@ node -e '
   const mExt = related ? /^([a-z][a-z0-9-]*):([A-Za-z0-9._/-]{1,64})$/.exec(related) : null;
   const state = {
     meta: {
-      schema_version: 2,
+      schema_version: 3,
       task: slug,
       task_type: type,
       related_task: related || null,
