@@ -25,6 +25,41 @@
 
 ---
 
+## 谁写它：只有 `harness-cli state`（2026-11-30，R4）
+
+**不要用编辑器改 state.json。** 写入入口只有一条：
+
+```bash
+node scripts/harness-cli.mjs state todo add T1 --text "解析参数" --acceptance "空参返回全量"
+node scripts/harness-cli.mjs state todo done T1 --verify-log .ai/verify/<task>/T1.log \
+     --tests pass --ooda audit --compile --feature-complete --quality-clean
+node scripts/harness-cli.mjs state gate cr_blockers --scope diff --verdict fail
+node scripts/harness-cli.mjs state fmt
+```
+
+为什么改成这条路：手改时每次写入都要重新声明整份文档，局部替换失败（锚点没命中、
+缩进被吃掉）可以是静默的——JSON 仍能解析，判据照样绿。复盘里 state 被改过 60+ 次，
+锚点失效重试 5–6 次，都是这一件事的代价。
+
+程序写带来三条硬保证：
+
+| 保证 | 实现 | 不这么做会怎样 |
+|---|---|---|
+| **写前校验与 hook 同源** | 直接调 `verify.mjs` 的 `checkStage / validateTodos / checkStageExit / checkRetroLanding / checkTaskTraceability` | 出现"CLI 能写、hook 不认"的第二套口径，比手改更难查 |
+| **原子写** | tmp + rename，且**锁住整段读-改-写** | 只锁 rename 的话，两个并发 `todo add` 各读到同一份旧 state，后写的静默吞掉先写的（实测过） |
+| **键序固定** | `meta → stage → stage_history → artifacts → todos → blockers → gate_result → deviations → known_issues`，todos/known_issues 按 id 自然序 | 一次只加一个 TODO 的改动会在 diff 里重排整份文件，评审看不出真正变了什么 |
+
+两处**故意不排序**：`stage_history` 按时间追加，排序会改掉"先后"这条信息；
+`blockers` 保持登记顺序，因为 `state blocker resolve <序号>` 用序号指认，排序会让序号指向别人。
+
+`state fmt` 的退出码：0 = 改了，3 = 本来就已经规范（可以放心进 CI 判"有没有跑过 fmt"）。
+
+`wbs gen` 是这条链的延伸：WBS 不再是第二份任务清单，而是 `state.todos` 的**视图**。
+`spec_ref` 只从 `todo.spec_ref` 投影，没有就写 `—` 并告警——生成器编一个设计出处，
+等于亲手制造"悬空任务"，而那一列存在的意义就是防这个。
+
+---
+
 ## 顶层
 
 | 字段 | 等级 | 判据出处 |

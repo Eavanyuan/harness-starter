@@ -21,10 +21,19 @@ import { cmdReviewPacket } from './lib/cli/review-packet.mjs';
 import { cmdRuntime } from './lib/cli/runtime.mjs';
 import { cmdClose } from './lib/cli/close.mjs';
 import { cmdWorktree } from './lib/cli/worktree.mjs';
+import { cmdState } from './lib/cli/state.mjs';
 import { cmdFeishu, IntakeError } from './feishu-intake.mjs';
 
 const args = process.argv.slice(2);
 const cmd = args[0];
+/**
+ * `state` 在通用解析之前分流：它的动词是两段式（todo add / wbs gen），flag 按动词不同
+ * （--text 只属于 todo add），塞进下面那张扁平表只能得到"要么全放行、要么全拒"。
+ * 解析与校验都在 scripts/lib/cli/state.mjs 内完成，那边同样拒未知 flag。
+ */
+if (cmd === 'state') {
+  process.exit(cmdState(safeTarget('.', true), args.slice(1)));
+}
 // 每个动词显式声明自己接受的 flag：拼错/不支持的 flag 直接 usage，
 // 不能让它被当成 positional 静默吞掉（--stack-dir svc-a 就曾这样把目录当参数丢掉）。
 const VALUE_FLAGS = { analyze: ['--out', '--max-edges'], init: ['--agents', '--stack-dir'], resume: ['--by', '--from', '--except', '--ack-strikes'], verify: ['--mode', '--file'], abandon: ['--reason', '--by'], runtime: ['--spawn_agents', '--shell', '--ask_user', '--by'], close: ['--by'], worktree: ['--project', '--root'], feishu: ['--confirm', '--by', '--slug', '--tier', '--baseline'] };
@@ -170,5 +179,10 @@ switch (cmd) {
     );
     break;
   }
-  default: usage();
-}
+  default:
+    // 顶层 help 文本在 shared.mjs 的 usage() 里，那份文件不在本次放行范围内；
+    // 与其让它漏掉一个新动词（"命令能用、help 里没有"是最常见的一类文档债），
+    // 在这里补一行指针。state 自己的 8 个动词用法在 `state --help`。
+    console.log('  node scripts/harness-cli.mjs state <todo|gate|blocker|issue|wbs|fmt> …  （state.json 只由程序写）');
+    console.log('      详细用法：node scripts/harness-cli.mjs state --help');
+    usage();}
