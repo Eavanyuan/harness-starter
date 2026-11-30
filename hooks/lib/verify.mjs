@@ -885,6 +885,51 @@ export function checkStage(state) {
 }
 
 /**
+ * 门禁结论的作用域三件套（方案 R2）。
+ *
+ * 旧形态只有 `{name, pass}`，于是"这个 fail 挡不挡本次合入"根本没法表达：
+ * 一条已登记的旧偏差会把清零变成永远不可能，人只好学会忽略整条门禁。
+ * 现在每条结论声明三件事：
+ *
+ *   scope    ：这条判断覆盖多大范围。diff（本次改动）/ task（本任务全部）/ repo（仓库现状）
+ *   baseline ：拿什么当基线。none / known_issues（已登记问题，命中即不阻断但计数）
+ *   verdict  ：pass / fail / known / advisory
+ *
+ * **清零口径（唯一判定，close 与 doctor 共用）**：
+ *   阻断 = 存在 scope==="diff" && blocking!==false && verdict==="fail" 的项。
+ *
+ * 关键在 scope 不是 diff 的 fail **不阻断本次合入**——它照样记账、照样进复盘，
+ * 但不拦人。这不是放宽：仓库里本来就有的问题不该由下一个提交者承担，
+ * 否则"清零"这个词只能靠撒谎达成。
+ *
+ * 缺省（旧记录只有 pass）按最严解释：scope=diff、blocking=true、verdict 由 pass 推。
+ * 收紧缺省是安全的——旧记录当初写的时候就是"这条不过就不过"。
+ */
+export const GATE_SCOPES = ['diff', 'task', 'repo'];
+export const GATE_VERDICTS = ['pass', 'fail', 'known', 'advisory'];
+export const GATE_BASELINES = ['none', 'known_issues'];
+
+/** 这一条门禁结论是否阻断本次。旧形态 `{name, pass}` 也走同一条判定，不另开口子。 */
+export function gateCheckBlocks(check) {
+  if (!check || typeof check !== 'object') return true; // 读不懂的条目按阻断处理
+  const verdict = GATE_VERDICTS.includes(check.verdict)
+    ? check.verdict
+    : (check.pass === true ? 'pass' : 'fail');
+  if (verdict !== 'fail') return false;               // pass / known / advisory 都不阻断
+  const scope = GATE_SCOPES.includes(check.scope) ? check.scope : 'diff';
+  if (scope !== 'diff') return false;
+  return check.blocking !== false;                   // 缺省 blocking=true
+}
+
+/** 当前 state 里所有阻断项。close / doctor / resume 都读这一份，不各写各的过滤。 */
+export function blockingGateChecks(state) {
+  const checks = (state && state.gate_result && Array.isArray(state.gate_result.checks))
+    ? state.gate_result.checks
+    : [];
+  return checks.filter(gateCheckBlocks);
+}
+
+/**
  * 当前阶段的门禁是否**已评估且全 pass**。
  *
  * 起因（P1-1，已实测复现）：resume 曾把 gate `pass:false` + 2 个未完成 TODO 的 impl
@@ -907,11 +952,19 @@ export function stageGate(state) {
       reason: `gate_result 记的是 ${g.stage} 阶段，当前在 ${state.stage} —— 换阶段后门禁必须重新评估，旧结论不能顺延`,
     };
   }
-  const failed = checks.filter((c) => !c || c.pass !== true);
+  // 旧写法是 `c.pass !== true`，等于"只要不是 pass 就挡"。R2 之后 pass 的含义变窄成
+  // "这条阻断不阻断"，判定统一走 gateCheckBlocks：diff 之外的问题照样记账，但不拦推进。
+  const failed = checks.filter(gateCheckBlocks);
+  // 不阻断的 fail / known 单独列出。把它们混进"失败"会让门禁永远红，混进"通过"又
+  // 让人以为查干净了——两个都不对，所以显式并列一行"记账不阻断"。
+  const noted = checks.filter((c) => c && c.pass !== true && !gateCheckBlocks(c));
   return {
     evaluated: true,
     failed,
-    reason: failed.length ? `${failed.map((c) => (c && c.name) || '?').join('、')} 未通过` : null,
+    noted,
+    reason: failed.length
+      ? `${failed.map((c) => (c && c.name) || '?').join('、')} 未通过`
+      : null,
     last: g.last_check || null,
   };
 }
