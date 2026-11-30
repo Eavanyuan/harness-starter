@@ -106,10 +106,17 @@ launchd/systemd 心跳 → task-loop.mjs（节流：pollSeconds / activeHours / 
 
 ```bash
 bash scripts/init-harness.sh <slug> S        # 建任务档案（feature）
-# …写代码，改前先 node scripts/resolve-skills.mjs --diff 加载对应 skill…
+# …写代码，改前先 node scripts/resolve-skills.mjs --diff --profile bugfix 加载最小 skill…
 bash scripts/verify-run.sh --task <slug> <id> -- <验证命令>   # 证据
+node scripts/harness-cli.mjs state todo add T1 --text "…" --acceptance "…"   # 改进度只走 CLI
+node scripts/harness-cli.mjs state todo done T1 --verify-log .ai/verify/T1.log \
+     --tests pass --ooda audit --compile --feature-complete --quality-clean
 node scripts/harness-cli.mjs close . <slug> --by "你的名字"    # 收尾（gate 自跑）
 ```
+
+**state.json 不要手改**：`state` 子命令（todo / gate / blocker / issue / wbs / fmt）是唯一写入口，
+写前跑与 hook 同源的判据、原子写、键序固定。用法见 `state --help`，字段契约见
+`docs/06-reference/state-fields.md`。
 
 **路径二：全自动 task-loop**
 

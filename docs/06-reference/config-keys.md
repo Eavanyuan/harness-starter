@@ -35,6 +35,9 @@
 | `skills.requiredKeys` | name/stack/version/stage0 | check-skills | frontmatter 必填键 |
 | `skills.requiredSections` | `## Stage 0` / `## 硬规则` / `## 交付` | check-skills | 必须出现的章节 |
 | `skills.extraStacks` | `["harness"]` | check-skills | stacks 之外的受管 stack 白名单 |
+| `skills.maxReferenceLines` | `150` | check-skills | references 单文件行数上限（SKILL.md 用 maxLines）。参考文档是"命中即整份进上下文"的，没有上限就没有成本天花板 |
+| `skills.referenceLineBudget` | `{"harness/references/checklist.md": 573}` | check-skills | 逐文件预算，覆盖默认上限。用来把拆不动的存量文件**钉在现状**：只许减不许增 |
+| `skills.profiles` | 4 档（feature/bugfix/testonly/docs） | resolve-skills `--profile` | 任务类型档位：每档列出本次该读的 skill 名（`*` = 全量）。**未知档位报错，不退回全量** |
 | `agents.enabled` | 11 个全列（删键=全部启用） | build-agents | agent 启用清单；必须含 orchestrator；改后跑 `npm run build:agents` |
 | `capabilityMap.<能力>.<cli>` | claude/zcode 有工具名，deepseek 空 | build-agents | 能力→各 CLI 工具名映射；未定义的能力直接 die |
 
