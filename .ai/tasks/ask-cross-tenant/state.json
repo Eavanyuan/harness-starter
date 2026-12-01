@@ -1,0 +1,108 @@
+{
+  "meta": {
+    "schema_version": 3,
+    "task": "ask-cross-tenant",
+    "task_type": "bugfix",
+    "related_task": "task-loop",
+    "remote_id": null,
+    "baseline": null,
+    "affected_ids": [
+      "scripts/lib/feishu-ask.mjs（add_comment ErrCrossTenant 回补）",
+      "test/feishu-ask.test.sh（用例 5/6）",
+      ".skills/deployment/references/pitfall-checklist.md（#58）"
+    ],
+    "change_tier": null,
+    "acceptance_required": true,
+    "created_at": "2026-12-01T03:01:11Z",
+    "flow_tier": "S",
+    "init_flow_tier": "S",
+    "risk_tier": "MEDIUM",
+    "ui_scope": "NONE",
+    "trust_level": "L1"
+  },
+  "stage": "impl",
+  "stage_history": [
+    {
+      "stage": "rs",
+      "gate": "pass",
+      "note": "bugfix：跨租户提交者的 AT 块让追问评论整条被拒（ErrCrossTenant，7176122491 实测），复现用例先红后绿；红灯已按 verify-run 格式留档 ASK1-RED"
+    },
+    {
+      "stage": "adr",
+      "gate": "deferred",
+      "waived_by": "S 档：单一走向——ErrCrossTenant 时剥 mention 块退化纯文字重发"
+    },
+    {
+      "stage": "fs_review",
+      "gate": "deferred",
+      "waived_by": "S 档：无界面"
+    },
+    {
+      "stage": "wbs",
+      "gate": "deferred",
+      "waived_by": "S 档：两 TODO 即分解"
+    },
+    {
+      "stage": "impl",
+      "gate": "pass"
+    }
+  ],
+  "artifacts": {
+    "review": ".ai/review/CR-ask-cross-tenant.md"
+  },
+  "todos": [
+    {
+      "id": "ASK1",
+      "title": "回归用例（跨租户 AT 被拒→纯文字回补；非跨租户错误不重试）+ 修复（ErrCrossTenant 剥 mention 块重发）",
+      "kind": "regression",
+      "status": "completed",
+      "files": [
+        "scripts/lib/feishu-ask.mjs",
+        "test/feishu-ask.test.sh"
+      ],
+      "verify": {
+        "log_path": ".ai/verify/ASK1.log",
+        "command": "npm run -s test:feishu-ask"
+      },
+      "red_log_path": ".ai/verify/ASK1-RED.log",
+      "ooda_stage": "audit",
+      "audit": {
+        "compile": "node --check 通过",
+        "tests": "套件 10/0；回归用例修复前红（ASK1-RED.log，无回补不重发）修复后绿；变异（去回补分支）9/1 红在钉住用例",
+        "feature_complete": "活体验证：真实 7176122491 上首试被拒→纯文字评论落盘（asked=true，评论区含 [自动追问] 无 mention 块）",
+        "quality_clean": "非跨租户错误不重试（只试一次照旧上报）；重发内容与原追问逐字一致仅去 mention 块"
+      }
+    },
+    {
+      "id": "ASK2",
+      "title": "坑清单 #58（飞书跨租户协作者 AT 块拒整条评论）与计数同步",
+      "kind": null,
+      "status": "completed",
+      "files": [
+        ".skills/deployment/references/pitfall-checklist.md",
+        "test/pitfall-checklist.test.sh",
+        ".skills/deployment/SKILL.md",
+        "README.md"
+      ],
+      "verify": {
+        "log_path": ".ai/verify/ASK2.log",
+        "command": "npm run -s test:pitfall-checklist"
+      },
+      "ooda_stage": "audit",
+      "audit": {
+        "compile": "不适用（文档）",
+        "tests": "清单 58 条计数与行序校验通过",
+        "feature_complete": "教训入库（外部协作者 @ 形态）",
+        "quality_clean": "行序自上而下递增"
+      }
+    }
+  ],
+  "blockers": [],
+  "deviations": [],
+  "known_issues": [],
+  "gate_result": {
+    "last_check": null,
+    "stage": null,
+    "checks": []
+  }
+}

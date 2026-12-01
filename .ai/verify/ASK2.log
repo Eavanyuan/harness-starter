@@ -1,0 +1,16 @@
+# cmd: npm run -s test:pitfall-checklist
+# started: 2026-12-01T03:02:52Z
+# finished: 2026-12-01T03:02:52Z
+# exit_code: 0
+# commit: unknown
+# task: ask-cross-tenant
+# scope: test/**,.skills/deployment/**,.skills/deployment/references/**,README.md,scripts/lib/**
+# ---- output (full, 8 lines) ----
+  init 阶段       7 条
+  凭据/接入阶段       8 条
+  轮询/接单阶段      12 条
+  CR/审核阶段       8 条
+  架构治理阶段        6 条
+  通用教训          6 条
+  后续实战追记       11 条
+问题: 无

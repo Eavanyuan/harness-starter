@@ -1,0 +1,28 @@
+# cmd: npm run -s test:feishu-ask
+# started: 2026-12-01T03:02:14Z
+# finished: 2026-12-01T03:02:14Z
+# exit_code: 0
+# commit: unknown
+# task: ask-cross-tenant
+# scope: scripts/lib/**,test/**
+# ---- suite summary (never truncated) ----
+# 结论：10 通过，0 失败
+# ---- output (full, 18 lines) ----
+== 1. 描述判定启发式 ==
+  [32m✓[0m 完备描述 → complete
+  [32m✓[0m 过短 → 不完备
+  [32m✓[0m 三项全缺 → missing>=2
+  [32m✓[0m 有步骤+环境（缺截图+日志）→ 可接
+  [32m✓[0m 空描述 → 不完备
+== 2. checkInfoOrAsk：信息够 → ok=true 不评论 ==
+  [32m✓[0m ok=true 零评论
+== 3. 信息不全 → 评论 @提交者（含 lark_user_id 格式）==
+  [32m✓[0m ok=false asked=true 含标记+@格式+追问三要素
+== 4. 已追问过 → 不再发（防刷屏）==
+  [32m✓[0m ok=false already_asked=true 不再评论
+== 5. 跨租户提交者：AT 块被拒（ErrCrossTenant）→ 退化为纯文字追问，不卡死在失败上（7176122491 2026-12-01 实测）==
+  [32m✓[0m 跨租户：首试带 AT 块被拒 → 退纯文字重发（内容完整，asked=true）
+== 6. 非跨租户错误 → 不重试，按评论失败上报 ==
+  [32m✓[0m 非跨租户错误：只试一次，错误上报
+
+结果：10 通过，0 失败

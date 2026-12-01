@@ -84,6 +84,57 @@ EOF
 out="$(cd "$HERE" && node --input-type=module < "$TMP/case4.mjs" 2>&1)"
 check "ok=false already_asked=true 不再评论" "$out" "false|true|false"
 
+echo "== 5. 跨租户提交者：AT 块被拒（ErrCrossTenant）→ 退化为纯文字追问，不卡死在失败上（7176122491 2026-12-01 实测）=="
+cat > "$TMP/case5.mjs" <<'EOF'
+import { checkInfoOrAsk } from './scripts/lib/feishu-ask.mjs';
+const attempts = [];
+const call = async (tool, args) => {
+  if (tool === 'get_workitem_brief') return JSON.stringify({
+    work_item_attribute: { create_by: { key: '7547296386115534849', name: 'Arun Arulraj' } },
+    work_item_fields: [{ key: 'description', value: '页面报错' }],
+  });
+  if (tool === 'list_workitem_comments') return '[]';
+  if (tool === 'search_user_info') return JSON.stringify([{ lark_user_id: 7547219390, name_cn: 'Arun Arulraj' }]);
+  if (tool === 'add_comment') {
+    attempts.push(args.content);
+    if (args.content.includes('<!-- mention:')) throw new Error('ErrCrossTenant: cross tenant');
+    return '{}';
+  }
+  return '{}';
+};
+const r = await checkInfoOrAsk({ call, projectKey: 'p', workItemId: '7176122491' });
+const plain = attempts[1] || '';
+console.log([
+  r.asked,
+  attempts.length,
+  attempts[0].includes('<!-- mention:') ? 'first-with-mention' : 'first-plain',
+  plain.includes('<!-- mention:') ? 'retry-has-mention' : 'retry-plain',
+  plain.includes('[自动追问]') && plain.includes('复现步骤') ? 'content-intact' : 'content-broken',
+].join('|'));
+EOF
+out="$(cd "$HERE" && node --input-type=module < "$TMP/case5.mjs" 2>&1)"
+check "跨租户：首试带 AT 块被拒 → 退纯文字重发（内容完整，asked=true）" "$out" "true|2|first-with-mention|retry-plain|content-intact"
+
+echo "== 6. 非跨租户错误 → 不重试，按评论失败上报 =="
+cat > "$TMP/case6.mjs" <<'EOF'
+import { checkInfoOrAsk } from './scripts/lib/feishu-ask.mjs';
+let attempts = 0;
+const call = async (tool, args) => {
+  if (tool === 'get_workitem_brief') return JSON.stringify({
+    work_item_attribute: { create_by: { key: '1', name: '张三' } },
+    work_item_fields: [{ key: 'description', value: '页面报错' }],
+  });
+  if (tool === 'list_workitem_comments') return '[]';
+  if (tool === 'search_user_info') return JSON.stringify([{ lark_user_id: 42, name_cn: '张三' }]);
+  if (tool === 'add_comment') { attempts += 1; throw new Error('ErrInvalidParam: bad content'); }
+  return '{}';
+};
+const r = await checkInfoOrAsk({ call, projectKey: 'p', workItemId: '2' });
+console.log(r.asked + '|' + attempts + '|' + (r.error ? 'error-surfaced' : 'no-error'));
+EOF
+out="$(cd "$HERE" && node --input-type=module < "$TMP/case6.mjs" 2>&1)"
+check "非跨租户错误：只试一次，错误上报" "$out" "false|1|error-surfaced"
+
 echo
 printf "结果：%d 通过，%d 失败\n" "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

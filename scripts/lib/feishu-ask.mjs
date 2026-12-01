@@ -89,6 +89,16 @@ export async function checkInfoOrAsk({ call, projectKey, workItemId, workItemTyp
     await call('add_comment', { project_key: projectKey, work_item_id: String(workItemId), content });
     return { ok: false, asked: true, reason: `信息不全（${missing.length} 项缺失），已评论 @${creatorName} 追问` };
   } catch (e) {
+    // 提交者是跨租户协作者（外部单位）时，AT 块内嵌其 lark_user_id 会让**整条评论**被拒
+    // （ErrCrossTenant: cross tenant，7176122491 2026-12-01 实测：追问每轮失败，工单永远接不了）。
+    // 退化为纯文字 @（无 mention 块）重发一次——追问内容不变；再失败才按评论失败处理。
+    if (/cross.?tenant/i.test(String(e?.message || e)) && mention.includes('<!-- mention:')) {
+      try {
+        const plain = content.replace(/<!-- mention:[^>]* -->/g, '');
+        await call('add_comment', { project_key: projectKey, work_item_id: String(workItemId), content: plain });
+        return { ok: false, asked: true, reason: `信息不全（${missing.length} 项缺失），已评论追问（提交者为跨租户用户，@ 退化为纯文字）` };
+      } catch { /* 重发也失败 → 落到下方统一失败分支 */ }
+    }
     return { ok: false, asked: false, error: `追问评论发送失败：${String(e.message).slice(0, 100)}`, reason: `信息不全但评论失败：${missing.join('、')}` };
   }
 }
