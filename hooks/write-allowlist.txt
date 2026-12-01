@@ -80,4 +80,18 @@ scripts/check-skills.mjs      | R7 配套校验：声明的最小集与实际加
 agents/code-reviewer.agent.md | R2 关口声明作用域+基线 / R8 评审降为抽样器+预算墙 | 2026-12-30
 scripts/gate-parallel.mjs     | 注释写"34 段"实为 46 段，改成描述性表述不再写数字 | 2026-12-30
 
-scripts/lib/feishu-ask.mjs | 修复跨租户 AT 块拒追问评论（ask-cross-tenant，!1847 提交单实测） | 2026-12-07 | 2026-12-01
+# 2026-12-01 批 5 收口（用户会话中「全部修复」授权；对应 docs/plans/2026-11-29-loop-overhead-reduction.md 的欠账清单）：
+hooks/lib/known_env.mjs | 批5：sigFromText 不再拿 [INFO] 里的用例标题当失败签名（Maven 全量日志实测） | 2026-12-31 | 2026-12-01
+hooks/lib/verify.mjs | 批5：新增 listEvidenceLogs（扁/嵌两层），供三个读取方同源取样本 | 2026-12-31 | 2026-12-01
+scripts/verify-run.sh | 批5：R6 落地——声明 --task 时日志写 .ai/verify/<task>/，任务名同套字符集校验 | 2026-12-31 | 2026-12-01
+scripts/doctor.mjs | 批5：性能预算改读 listEvidenceLogs，嵌套日志不漏读 | 2026-12-31 | 2026-12-01
+scripts/architect-check.mjs | 批5：F5 耗时趋势改读 listEvidenceLogs，嵌套日志不漏读 | 2026-12-31 | 2026-12-01
+scripts/verify-rotate.mjs | 批5：轮转改扫扁/嵌两层，新任务的 CLOSE-GATE 不再永不轮转 | 2026-12-31 | 2026-12-01
+scripts/ledger-report.mjs | 批5：新增 --known（R2 放宽口径的读取端，此前只写不读） | 2026-12-31 | 2026-12-01
+scripts/lib/cli/shared.mjs | 批5：越界判据 gitDirty/dirtyOutsideDeclared 抽出，供 worktree 与 close 同源；用法补 --allow-outside | 2026-12-31 | 2026-12-01
+scripts/lib/cli/close.mjs | 批5：R1 接线——收尾前校验越界改动并阻断；证据路径改嵌套；retro 加放宽口径栏 | 2026-12-31 | 2026-12-01
+scripts/lib/cli/worktree.mjs | 批5：改用 shared 的同源越界判据，避免 status 与 close 结论打架 | 2026-12-31 | 2026-12-01
+scripts/harness-cli.mjs | 批5：close 新增 --allow-outside <理由>（放行需留痕） | 2026-12-31 | 2026-12-01
+scripts/check-skills.mjs | 批5：行数例外支持 {max,until,reason}，到期判红（本仓 checklist §5：例外必须有到期日） | 2026-12-31 | 2026-12-01
+harness.config.json | 批5：checklist 行数例外补 until/reason；skills.note 同步 | 2026-12-31 | 2026-12-01
+scripts/lib/cli/init.mjs | 批5：技能按本次 projects[].id ∪ extraStacks 裁剪（装什么栈带什么技能，否则开箱 check:skills 红） | 2026-12-31 | 2026-12-01

@@ -177,14 +177,33 @@ if (!existsSync(SKILLS_DIR)) {
         // 于是一份 checklist 长到 570 行、命中即整份进上下文。上限的意义不是"文件短好看"，
         // 是"命中一次的成本有天花板"。
         //
-        // 存量那份已经拆不动（573 行），预算就钉在现状：**只许减不许增**。
-        // 这比"写个 warn 等以后再说"强——后者在半年后只会得到 700 行和一条没人读的 warn。
+        // 存量那份 573 行按 §1–§39 编号成篇，拆开要逐节判断归属，先钉在现状：只许减不许增。
+        // 但"钉住"本身必须到期——否则它就是一个永久例外，正是本仓 checklist §5
+        //（「例外没有到期日」）点名的失效点：写的时候是权宜，半年后就变成制度。
+        // 所以条目可以写成 { max, until, reason }，过了 until 直接判红，逼出一次决定：
+        // 拆、还是认下这个体量并把到期日往后推（推一次就是一次显式决定，要留痕）。
         const rel = `${dir}/references/${n}`;
         const text = readFileSync(p, 'utf8').replace(/\n$/, '');
         const rows = text.split(/\r?\n/);
-        const budget = Number((cfg.referenceLineBudget || {})[rel] ?? REF_MAX);
+        const spec = (cfg.referenceLineBudget || {})[rel];
+        const budget = Number(typeof spec === 'object' && spec !== null ? spec.max : (spec ?? REF_MAX));
+        let why = '';
+        if (typeof spec === 'object' && spec !== null) {
+          why = `（例外：${spec.reason || '未写理由'}）`;
+          if (spec.until) {
+            const until = new Date(`${spec.until}T23:59:59`);
+            if (Number.isFinite(until.getTime()) && Date.now() > until.getTime()) {
+              err(
+                `${rel} 的行数例外已于 ${spec.until} 到期（现 ${rows.length} 行，上限 ${budget}）。` +
+                  '要么按章节拆开、要么重定到期日并在 reason 里写清这次的判断依据——到期不处理等于把权宜变成了制度'
+              );
+            }
+          } else {
+            err(`${rel} 的行数例外没有写 until 到期日（本仓 checklist §5：例外必须有到期日）`);
+          }
+        }
         if (Number.isFinite(budget) && rows.length > budget) {
-          err(`${rel} ${rows.length} 行，超过预算 ${budget}${(cfg.referenceLineBudget || {})[rel] ? '（预算钉在现状：只许减不许增，拆完再降）' : '（按章节拆成多份 references）'}`);
+          err(`${rel} ${rows.length} 行，超过预算 ${budget}${spec ? `${why} 只许减不许增，拆完再降` : '（按章节拆成多份 references）'}`);
         }
         refLineSets.push({ rel, set: new Set(rows.map((l) => l.trim()).filter(Boolean)) });
         // 只看头部：正文里提到某个仓库不算声明来源

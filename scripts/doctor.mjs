@@ -13,7 +13,7 @@
  * 用法：node scripts/doctor.mjs
  */
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
-import { join, resolve, dirname, delimiter } from 'node:path';
+import { join, resolve, dirname, delimiter, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkGitlabUrl } from './lib/config-checks.mjs';
 import { resolveGitlabConfig, tokenFileMode } from './lib/gitlab-config.mjs';
@@ -22,7 +22,7 @@ import { loadTaskLoopEnv } from './lib/env-file.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // 规则清单的规范化与 guard_command 共用同一份实现：doctor 若自己解析一遍，
 // 两种写法（字符串 / {pattern,hint}）迟早有一边认错，体检就会对着空气报绿。
-import { blockedRules, isAbandoned, pathActivity } from '../hooks/lib/verify.mjs';
+import { blockedRules, isAbandoned, pathActivity, listEvidenceLogs } from '../hooks/lib/verify.mjs';
 const errors = [];
 const warns = [];
 const ok = [];
@@ -578,15 +578,16 @@ if (!missingTools.length) ok.push(`外部命令齐备（${EXTERNAL_TOOLS.length}
     const verifyDir = join(ROOT, '.ai/verify');
     if (existsSync(verifyDir)) {
       const durations = [];
-      for (const f of readdirSync(verifyDir)) {
-        if (!f.endsWith('.log')) continue;
+      // 扁平与按任务分目录两种形态都要读（R6）：只读扁平的话，新任务一旦写进
+      // .ai/verify/<task>/，这个预算就悄悄失去分母，而不是报错。
+      for (const abs of listEvidenceLogs(ROOT)) {
         try {
-          const t = readFileSync(join(verifyDir, f), 'utf8');
+          const t = readFileSync(abs, 'utf8');
           const s2 = t.match(/^# started: (.+)$/m);
           const e2 = t.match(/^# finished: (.+)$/m);
           if (s2 && e2) {
             const d = new Date(e2[1]) - new Date(s2[1]);
-            if (Number.isFinite(d) && d >= 0) durations.push({ f, d, m: statSync(join(verifyDir, f)).mtimeMs });
+            if (Number.isFinite(d) && d >= 0) durations.push({ f: relative(ROOT, abs), d, m: statSync(abs).mtimeMs });
           }
         } catch { /* 单文件坏不挡整体 */ }
       }

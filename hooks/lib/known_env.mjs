@@ -39,12 +39,34 @@ export function normSig(s) {
     .slice(0, 240);
 }
 
-/** 从证据日志正文取一行"最像失败原因"的内容：Exception / Caused by / FAILED 优先级最高。 */
+/**
+ * 从证据日志正文取一行"最像失败原因"的内容。
+ *
+ * 2026-12-01 修的两个错（实测于 TDasset 的 V1b.log，11774 个用例的全量日志）：
+ *   1. **会取到 [INFO] 行**。Maven 把用例显示名打进 `[INFO] Running X bug-vts-01 抛
+ *      CommentException 而非 NPE`，名字里带 "Exception" 就被当成失败签名——抽出来的
+ *      是"用例标题"，每次改名就换一个签名，登记处永远匹配不上。
+ *   2. **优先级里 CompileError 与 AssertionError 同级**，于是"第一个含 Error 的行"胜过
+ *      "真正失败的那一行"。现在把断言形状（`expected: X but was: Y`）排在 `[ERROR]` 之前：
+ *      它是失败的最小充分描述，且跨语言（JUnit/AssertJ/pytest）都长这样。
+ * 签名只用于"同一条已知问题"的比对，取错不等于红变绿——但会让每次红都判成新问题，
+ * 于是登记处形同虚设。所以这里宁可返回 null（不匹配，保持红），也不返回一行标题。
+ */
 export function sigFromText(text) {
   const lines = String(text || '').split('\n');
-  const prio = [/Caused by:/i, /\b\w*(Exception|Error)\b/, /FAILED|✗|AssertionError/i];
+  // 噪声行：日志级别信息、以 # 开头的证据头。用例标题与进度都在这里。
+  const noise = /^\s*\[(INFO|DEBUG|TRACE)\]/i;
+  const summary = /^\s*\[ERROR\]\s*(Failures|Errors|Tests run|BUILD)\b/i;
+  const body = lines.filter((l) => l.trim() && !l.startsWith('#') && !noise.test(l) && !summary.test(l));
+  const prio = [
+    /Caused by:/i,                        // 根因，最稳定
+    /expected: .+ but was: |AssertionError/i, // 断言失败：最小充分描述
+    /^\s*\[ERROR\]/i,                     // Maven/Gradle 的失败清单行
+    /\b\w*(Exception|Error)\b/,           // 兜底：异常行
+    /FAILED|✗/i,
+  ];
   for (const re of prio) {
-    const hit = lines.find((l) => re.test(l) && l.trim() && !l.startsWith('#'));
+    const hit = body.find((l) => re.test(l));
     if (hit) return normSig(hit);
   }
   return null;

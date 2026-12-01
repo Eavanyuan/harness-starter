@@ -21,6 +21,7 @@ import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve, relative, dirname, isAbsolute } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { listEvidenceLogs } from '../hooks/lib/verify.mjs';
 
 const ROOT = process.argv.includes('--root')
   ? resolve(process.argv[process.argv.indexOf('--root') + 1])
@@ -168,18 +169,18 @@ out('== F5 验证耗时趋势 ==');
 try {
   const verifyDir = join(ROOT, '.ai/verify');
   if (existsSync(verifyDir)) {
-    const logs = readdirSync(verifyDir)
-      .filter(f => f.endsWith('.log'))
-      .map(f => {
-        const p = join(verifyDir, f);
+    // 扁平与按任务分目录两种形态一起读（R6）：只读扁平的话，新任务的日志被写进
+    // .ai/verify/<task>/ 之后，这里的样本数会悄悄变小，而"样本不足"看起来像正常。
+    const logs = listEvidenceLogs(ROOT)
+      .map(abs => {
         try {
-          const text = readFileSync(p, 'utf8');
+          const text = readFileSync(abs, 'utf8');
           const s = text.match(/^# started: (.+)$/m);
           const e = text.match(/^# finished: (.+)$/m);
           if (!s || !e) return null;
           const dur = new Date(e[1]) - new Date(s[1]);
-          const mtime = statSync(p).mtimeMs;
-          return Number.isFinite(dur) && dur >= 0 ? { file: f, dur, mtime } : null;
+          const mtime = statSync(abs).mtimeMs;
+          return Number.isFinite(dur) && dur >= 0 ? { file: relative(ROOT, abs), dur, mtime } : null;
         } catch { return null; }
       })
       .filter(Boolean)

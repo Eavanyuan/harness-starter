@@ -23,7 +23,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { die } from './shared.mjs';
+import { die, gitDirty, dirtyOutsideDeclared } from './shared.mjs';
 
 /** 与 verify-run.sh 的 todo-id 同一套字符集：id 会变成路径，白名单比逐条拦可靠。 */
 const TASK_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -95,30 +95,14 @@ function readState(target, task) {
 }
 
 /**
- * 越界判定：脏文件既不在本次任务的 todos[].files 里，也不在 .ai/ 下。
- * 这是"待确认清单"而不是"错误"——所以退出码 1 的语义是"需要你看一眼"，
- * 不是"流程坏了"。允许 .ai/ 是因为状态与证据本来就该随时可写。
+ * 越界判定放在 shared.mjs（2026-12-01 抽出去）：close 也要用同一套判据，
+ * 两处各写一份就会出现"status 说干净、close 说越界"。这里只保留语义说明：
+ * 这是"待确认清单"而不是"错误"——退出码 1 的意思是"需要你看一眼"，不是"流程坏了"。
  */
-function violationsOf(dirtyPaths, state) {
-  if (!state) return { violations: dirtyPaths, reason: '没有 state.json，无法判归属' };
-  if (state.corrupt) return { violations: dirtyPaths, reason: 'state.json 无法解析，无法判归属' };
-  const files = new Set();
-  for (const t of state.todos || []) {
-    for (const f of t.files || []) files.add(String(f).replace(/^\.\//, ''));
-  }
-  const allowed = (p) => files.has(p) || p.startsWith('.ai/');
-  return { violations: dirtyPaths.filter((p) => !allowed(p)), reason: null };
-}
+const violationsOf = dirtyOutsideDeclared;
 
 function dirtyOf(path) {
-  const r = git(path, ['status', '--porcelain']);
-  if (r.code !== 0) return null;
-  return r.out
-    .split('\n')
-    .filter(Boolean)
-    // porcelain 是 "XY path"；重命名是 "XY old -> new"，取新路径
-    .map((l) => l.slice(3).trim().replace(/^.* -> /, ''))
-    .filter(Boolean);
+  return gitDirty(path);
 }
 
 function shortHead(path) {

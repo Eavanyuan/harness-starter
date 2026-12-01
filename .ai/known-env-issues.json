@@ -6,11 +6,11 @@
       "id": "ENV-001",
       "project": "backend",
       "test": "TransactionTest",
-      "error_sig": null,
+      "error_sig": "transactiontest$indextransactiontest",
       "verdict": "order_dependent",
       "status": "open",
       "first_seen": "2026-11-29",
-      "evidence": null,
+      "evidence": "../TDasset/.ai/verify/V1b.log",
       "hits": 0,
       "last_hit": null
     },

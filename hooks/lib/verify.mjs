@@ -1566,3 +1566,37 @@ export function readStdinJson() {
 export function repoRoot() {
   return process.cwd();
 }
+
+/**
+ * 列出证据日志：`.ai/verify/*.log` 与 `.ai/verify/<task>/*.log`，**只这两层**。
+ *
+ * 为什么单独抽一个函数：R6 把日志按任务分目录之后，三个读取方（doctor 的性能预算、
+ * architect-check 的 F5 耗时趋势、verify-rotate 的轮转）各自 `readdir` 一遍就会
+ * 各漏各的——实测里漏读的表现是"分母变小、结论照旧"，没有任何判据会红。
+ *
+ * 为什么只扫两层：证据目录的形态是 `verify/<task>/<id>.log`，再深一层就不是这套
+ * 约定写的了；无限递归会把别人误放到 .ai/verify 里的临时目录一并算成证据。
+ */
+export function listEvidenceLogs(repo) {
+  const root = join(repo, '.ai/verify');
+  const out = [];
+  if (!existsSync(root)) return out;
+  const pushLogs = (dir) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) if (e.isFile() && e.name.endsWith('.log')) out.push(join(dir, e.name));
+  };
+  pushLogs(root);
+  let dirs = [];
+  try {
+    dirs = readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(root, e.name));
+  } catch {
+    dirs = [];
+  }
+  for (const d of dirs) pushLogs(d);
+  return out;
+}

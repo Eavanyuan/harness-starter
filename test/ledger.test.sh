@@ -85,6 +85,28 @@ process.stdout.write(ok ? "ok" : JSON.stringify(j.events));
 ' "$JSONOUT" > "$TMP/j.txt" 2>&1
 check "--json 里 events.total / by_type / online_hours 齐备" ok "$(cat "$TMP/j.txt")"
 
+echo "== 8. 放宽口径（verdict=known）必须有读取端 =="
+# R2 把"挡不挡"从"过没过"里拆出来后，known 成了唯一放宽通道，风险表要求它"被看到"。
+# 这里钉三件事：能数出来、能指到是哪条检查、没放宽时也说得清（而不是静默空白）。
+export HARNESS_TASKS_DIR="$TMP/tasks"
+mkdir -p "$HARNESS_TASKS_DIR/t1"
+cat > "$HARNESS_TASKS_DIR/t1/state.json" <<'EOF'
+{"stage":"done","gate_result":{"stage":"done","checks":[
+ {"name":"regression","pass":false,"verdict":"known","scope":"diff","items":[{"fingerprint":"TransactionTest$Index","verdict":"known"}]},
+ {"name":"lint","pass":true,"verdict":"pass","scope":"diff"},
+ {"name":"legacy","pass":true}
+]}}
+EOF
+run --known
+check "--known 退出 0" 0 "$?"
+check "数到 1 条放宽（pass 与缺 verdict 的旧记录不算）" ok "$(has '共 1 次')"
+check "报出是哪条检查" ok "$(has 'regression')"
+check "报出命中的指纹" ok "$(has 'TransactionTest')"
+
+mkdir -p "$TMP/empty"
+HARNESS_TASKS_DIR="$TMP/empty" node "$HERE/scripts/ledger-report.mjs" --known >"$OUT" 2>&1
+check "没有放宽记录时说清（不当成空白）" ok "$(has '一次没用过')"
+
 echo
 printf "结果：%d 通过，%d 失败\n" "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

@@ -89,5 +89,24 @@ mklog .ai/verify/task-y/T4.log "frontend/**"
 check "不知道任务 + 多份同名 → 判歧义（不猜）" "true" \
   "$(E "const r=locateEvidence('$TMP','.ai/verify/NOPE/T4.log'); console.log(String(!!r.ambiguous));")"
 
+echo "== 5. listEvidenceLogs：扁/嵌两种布局都要扫到（R6 的读取端）=="
+# 三个读取方（doctor 的性能预算、architect-check 的 F5、verify-rotate 的轮转）都靠这个
+# 函数取样本。漏读的表现是"分母变小、结论照旧"——不会红，只会越来越不准。
+E2() { node --input-type=module -e "import {listEvidenceLogs} from '$HERE/hooks/lib/verify.mjs'; $1" 2>&1; }
+mkdir -p .ai/verify/task-z
+printf '# started: 2026-12-01T00:00:00Z\n# finished: 2026-12-01T00:00:01Z\n' > .ai/verify/task-z/N1.log
+check "嵌套（.ai/verify/<task>/x.log）被读到" "1" \
+  "$(E2 "console.log(listEvidenceLogs('$TMP').filter(p=>p.includes('task-z')).length);")"
+check "扁平老日志仍在清单里（升级不改变存量）" "true" \
+  "$(E2 "console.log(String(listEvidenceLogs('$TMP').some(p=>p.endsWith('.ai/verify/T1.log'))));")"
+mkdir -p .ai/verify/task-z/deeper
+printf '# started: x\n' > .ai/verify/task-z/deeper/NO.log
+check "只扫两层：更深的目录不当作证据" "0" \
+  "$(E2 "console.log(listEvidenceLogs('$TMP').filter(p=>p.includes('deeper')).length);")"
+mkdir -p .ai/verify/_tmp
+printf 'not a log\n' > .ai/verify/_tmp/cache.json
+check "非 .log 文件不进清单" "0" \
+  "$(E2 "console.log(listEvidenceLogs('$TMP').filter(p=>p.endsWith('.json')).length);")"
+
 printf "\n结果：%d 通过，%d 失败\n" "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

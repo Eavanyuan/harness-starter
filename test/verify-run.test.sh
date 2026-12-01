@@ -125,9 +125,10 @@ check "没有在 .ai/verify 之外落文件" no "$r"
 code=0; bash scripts/verify-run.sh "a b" -- bash -c 'true' >/dev/null 2>&1 || code=$?
 check "含空格的 id → 64" 64 "$code"
 
-echo "== 8. 日志 id 撞名 → 不静默覆盖别人的证据 =="
-# .ai/verify/<id>.log 是全局命名空间。两个任务都用 T1 时，后来者会静默冲掉前者，
-# 而门禁只看"有日志且 exit 0"，串台看不出来——证据被换成另一件事的输出，账还是绿的。
+echo "== 8. 日志归属：分目录之后，撞名只可能发生在扁平日志上 =="
+# R6 把 --task 的日志写进 .ai/verify/<task>/，两个任务都用 T1 也不再互撞——这是根治。
+# 仍然存在的风险是**扁平日志**（不带 --task）：那是老日志的形态，一旦被覆盖，
+# 两份证据同时变成"另一次运行的输出"，而门禁只看"有日志且 exit 0"，串台看不出来。
 mkdir -p .ai/tasks/other
 cat > .ai/tasks/other/state.json <<'EOF'
 { "meta": { "task": "other" },
@@ -135,11 +136,30 @@ cat > .ai/tasks/other/state.json <<'EOF'
 EOF
 
 code=0; bash scripts/verify-run.sh T1 -- bash -c 'true' >/dev/null 2>"$TMP/e8" || code=$?
-check "只被一个任务引用且未声明 --task → 放行（自己重跑）" 0 "$code"
+check "扁平日志只被一个任务引用且未声明 --task → 放行（自己重跑）" 0 "$code"
 check "但把占用者点名说出来" 1 "$(grep -c 'other' "$TMP/e8")"
 
-code=0; bash scripts/verify-run.sh --task mine T1 -- bash -c 'true' >/dev/null 2>"$TMP/e9" || code=$?
-check "声明了别的任务名 → 拒绝覆盖（exit 2）" 2 "$code"
+code=0; bash scripts/verify-run.sh --task mine T1 -- bash -c 'true' >/dev/null 2>&1 || code=$?
+check "声明 --task 后写自己的目录，不再与扁平日志争用同一份文件" 0 "$code"
+[ -f .ai/verify/mine/T1.log ] && r=0 || r=1
+check "日志落在 .ai/verify/<task>/ 下（R6）" 0 "$r"
+check "日志头仍写 # task: mine" 1 "$(grep -c '^# task: mine$' .ai/verify/mine/T1.log)"
+[ -f .ai/verify/T1.log ] && r=0 || r=1
+check "扁平日志没被这次嵌套写入动过" 0 "$r"
+
+# 两个任务都引用同一份扁平日志：分不清是谁的，谁都不许覆盖
+mkdir -p .ai/tasks/mine .ai/tasks/third
+cat > .ai/tasks/mine/state.json <<'EOF'
+{ "meta": { "task": "mine" },
+  "todos": [ { "id": "T2", "verify": { "log_path": ".ai/verify/T9.log" } } ] }
+EOF
+cat > .ai/tasks/third/state.json <<'EOF'
+{ "meta": { "task": "third" },
+  "todos": [ { "id": "T9", "verify": { "log_path": ".ai/verify/T9.log" } } ] }
+EOF
+bash scripts/verify-run.sh T9 -- bash -c 'true' >/dev/null 2>&1
+code=0; bash scripts/verify-run.sh T9 -- bash -c 'true' >/dev/null 2>"$TMP/e9" || code=$?
+check "同一份扁平日志被两个任务引用 → 拒绝覆盖（exit 2）" 2 "$code"
 check "拒绝时说明是谁的、怎么改" 1 "$(grep -c '拒绝覆盖' "$TMP/e9")"
 
 code=0; bash scripts/verify-run.sh --task other T1 -- bash -c 'true' >/dev/null 2>&1 || code=$?
@@ -244,7 +264,7 @@ check "报错时不写半截结论" 0 "$(grep -c '^# test-selection:' .ai/verify
 check "说清为什么不写" 1 "$(grep -c '选测未产出结论' "$TMP/e4")"
 
 bash scripts/verify-run.sh --task foo --select backend S5 -- echo ok >/dev/null 2>&1
-check "task 与 select 可并用" 2 "$(grep -cE '^# (task|test-selection):' .ai/verify/S5.log)"
+check "task 与 select 可并用" 2 "$(grep -cE '^# (task|test-selection):' .ai/verify/foo/S5.log)"
 
 bash scripts/verify-run.sh S6 -- echo ok >/dev/null 2>&1
 check "未传 --select 不写该行（向后兼容）" 0 "$(grep -c '^# test-selection:' .ai/verify/S6.log)"

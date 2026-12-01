@@ -14,27 +14,24 @@
  *
  * 用法：node scripts/verify-rotate.mjs [--dry-run] [--keep-days 7]
  */
-import { readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, writeFileSync, statSync } from 'node:fs';
+import { join, basename } from 'node:path';
+import { listEvidenceLogs } from '../hooks/lib/verify.mjs';
 
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
 const keepDaysIdx = args.indexOf('--keep-days');
 const keepDaysRaw = keepDaysIdx >= 0 ? Number(args[keepDaysIdx + 1]) : 7;
 const keepDays = Number.isFinite(keepDaysRaw) && keepDaysRaw >= 0 ? keepDaysRaw : 7; // 0 是合法值（falsy || 陷阱）
-const dir = join(process.cwd(), '.ai', 'verify');
-
-if (!readdirSync) { console.error('fs 不可用'); process.exit(1); }
-
-let files;
-try { files = readdirSync(dir).filter((f) => f.startsWith('CLOSE-GATE-') && f.endsWith('.log')); }
-catch { console.log('无 .ai/verify 目录——跳过'); process.exit(0); }
+// 扁平与按任务分目录两种形态都扫（R6）：close 现在把日志写进 .ai/verify/<task>/，
+// 只扫扁平等于新任务的 CLOSE-GATE 永远不会被轮转——目录只增不减，正是本脚本要治的病。
+const files = listEvidenceLogs(process.cwd()).filter((abs) => basename(abs).startsWith('CLOSE-GATE-'));
+if (!files.length) { console.log('无 CLOSE-GATE 证据日志——跳过'); process.exit(0); }
 
 const cutoff = Date.now() - keepDays * 86400_000;
 let rotated = 0, skipped = 0, savedBytes = 0;
 
-for (const f of files) {
-  const p = join(dir, f);
+for (const p of files) {
   const stat = statSync(p);
   if (stat.mtimeMs > cutoff) { skipped++; continue; }
   const text = readFileSync(p, 'utf8');

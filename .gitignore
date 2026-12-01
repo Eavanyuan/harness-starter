@@ -42,4 +42,11 @@ frontend/tests/unit/fixtures/i18n-messages.snapshot.json
 # 附件可能有几百 KB，正文是业务内容——都不入版本库（2026-11-26 用户决定）。
 .ai/intake/
 .ai/timer-task-loop.out
+
+# .ai/review 的入库边界（2026-12-01 写清，此前只有一行 `.ai/review/tdasset-*.md`
+# 与「评审记录必须入库」的表述互相打脸，每个任务都要重新裁决一次）：
+#   · tdasset-*：评审对象是产品仓，材料属别人的仓，入库会把两个仓的历史混成一份 → 排除
+#   · CR-*：本仓自己的评审结论，是"结论从哪来"的唯一凭据。不入库等于评审没发生，
+#     与 .ai/verify/** 同理 → 必须入库（下面这行是显式声明，不是多余：它把边界写在明处）
 .ai/review/tdasset-*.md
+!.ai/review/CR-*.md

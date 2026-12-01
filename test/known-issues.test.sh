@@ -160,6 +160,33 @@ check "同测试名但换了错法 → 仍判红" "red" "$(verify_on KE-newsig)"
 check "取不到测试名 → 不猜，判红" "red" "$(verify_on KE-notest)"
 check "测试名不同 → 判红" "red" "$(verify_on KE-other)"
 
+echo "== 15c. 从 Maven 日志取签名：不拿 [INFO] 里的用例标题当失败 =="
+# 实测来源：TDasset 的 V1b.log（11774 个用例的全量日志）。用例显示名里写着
+# "…抛 CommentException 而非 NPE"，旧实现按 /Exception/ 抓第一个命中行，抓到的就是
+# 这行标题——每次改用例名就换一个签名，登记处永远匹配不上。三条判据钉住修正后的行为：
+# 取断言行、不取 INFO 行、不取汇总行。
+log KE-maven <<'LOG'
+# cmd: mvn -pl tda-server -am test -DskipTests=false
+# exit_code: 1
+# ---- output ----
+[INFO] Running VirtualTableServiceBugFixTest bug-vts-01 bugfix: enumType=null 抛 CommentException 而非 NPE
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
+[ERROR] Failures:
+[ERROR]   TransactionTest$IndexTransactionTest.testReadIndex:163 expected: <1> but was: <2>
+[ERROR] Tests run: 11774, Failures: 2, Errors: 0, Skipped: 7
+LOG
+sig_on() {
+  node --input-type=module -e '
+    import { sigFromText } from "'"$HERE"'/hooks/lib/known_env.mjs";
+    import { readFileSync } from "node:fs";
+    process.stdout.write(String(sigFromText(readFileSync(".ai/verify/'"$1"'.log", "utf8"))));
+  '
+}
+SIG_MAVEN="$(sig_on KE-maven)"
+check "不取 INFO 行里的 Exception 字样" "no" "$(has x "$SIG_MAVEN" 'commentexception')"
+check "取到断言行" "yes" "$(has x "$SIG_MAVEN" 'but was')"
+check "不把汇总行当签名" "no" "$(has x "$SIG_MAVEN" 'tests run')"
+
 echo "== 16. fixed 的条目不参与匹配 =="
 node -e 'const f=".ai/known-env-issues.json";const d=require("./"+f);d.issues.find(i=>i.id==="ENV-001").status="fixed";require("fs").writeFileSync(f,JSON.stringify(d,null,2))'
 RC=0; ki match --test TransactionTest --sig "TransactionSystemException: nested transaction" >/dev/null 2>&1 || RC=$?

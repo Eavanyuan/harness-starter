@@ -62,7 +62,11 @@
     },
     "maxReferenceLines": 150,
     "referenceLineBudget": {
-      "harness/references/checklist.md": 573
+      "harness/references/checklist.md": {
+      "max": 573,
+      "until": "2027-03-01",
+      "reason": "39 个失效点按编号成篇，拆开要逐节判断归属，拆错会丢知识；先钉住只许减不许增，到期前必须拆完或重定"
+    }
     }
   },
   "agents": {

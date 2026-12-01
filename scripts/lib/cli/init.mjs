@@ -300,6 +300,40 @@ export function cmdInit(target, opts) {
     notes.push('检测到 .gitlab-ci.yml：不生成 GitHub workflow，把 quality-gate 的步骤镜像进 GitLab CI');
   }
 
+  // 技能按栈裁剪（2026-12-01）：模板仓里带着只服务某个外部产品仓的技能（如 tdc-backend），
+  // 装到别的项目里就是"栈不存在、技能还在"——check:skills 开箱即红，而红的原因与用户
+  // 的项目毫无关系。所以按本次生成的 projects[].id ∪ skills.extraStacks 裁一遍：
+  // **装什么栈带什么技能**。裁掉的是整份目录（SKILL.md 与 references 一起），
+  // 只裁 SKILL.md 会留下半份技能，那比不裁更难查。
+  {
+    const cfgEntry = plan.find((p) => p.rel === 'harness.config.json' && p.content);
+    if (cfgEntry) {
+      let cfg;
+      try { cfg = JSON.parse(cfgEntry.content); } catch { cfg = null; }
+      if (cfg) {
+        const allowed = new Set([
+          ...(cfg.projects || []).map((p) => p.id).filter(Boolean),
+          ...((cfg.skills && cfg.skills.extraStacks) || []),
+        ]);
+        const stackOf = new Map();
+        for (const p of plan) {
+          const m = /^\.skills\/([^/]+)\/SKILL\.md$/.exec(p.rel);
+          if (!m || !p.content) continue;
+          const sm = /^stack:\s*(\S+)\s*$/m.exec(p.content.slice(0, 400));
+          if (sm) stackOf.set(m[1], sm[1]);
+        }
+        const dropped = [...stackOf.entries()].filter(([, st]) => !allowed.has(st)).map(([d]) => d);
+        if (dropped.length) {
+          for (let i = plan.length - 1; i >= 0; i--) {
+            const m = /^\.skills\/([^/]+)\//.exec(plan[i].rel);
+            if (m && dropped.includes(m[1])) plan.splice(i, 1);
+          }
+          notes.push(`按栈裁掉 ${dropped.length} 份技能（${dropped.join('、')}）：本项目没有这些栈，带过去只会让开箱 check:skills 红`);
+        }
+      }
+    }
+  }
+
   const counts = { create: 0, merge: 0, 'skip-same': 0, conflict: 0 };
   for (const p of plan) counts[p.action]++;
   console.log(`\n[harness] init ${target}${opts.dryRun ? '（dry-run，不落盘）' : ''}`);

@@ -1076,6 +1076,10 @@ check "projects 含 backend+frontend 模板占位条（check:skills 不再开箱
 check "deploy/ 随包安装（U3：test:task-loop 不再结构性红）" 0 "$r"
 [ -f "$FRESH/docs/06-reference/state-fields.md" ] && r=0 || r=1
 check "docs/06-reference 随包安装（契约文档随行）" 0 "$r"
+[ ! -d "$FRESH/.skills/tdc-backend" ] && r=0 || r=1
+check "没有该栈就不装该技能（按栈裁剪，否则开箱即红且与用户项目无关）" 0 "$r"
+[ -d "$FRESH/.skills/backend" ] && r=0 || r=1
+check "有该栈就照常装（裁剪不是一刀切）" 0 "$r"
 (cd "$FRESH" && node scripts/check-skills.mjs >/dev/null 2>&1)
 check "开箱 check:skills 绿（U2 核心断言）" 0 "$?"
 
@@ -1092,8 +1096,8 @@ node "$HERE/scripts/harness-cli.mjs" close "$CL" close-demo >"$TMP/cl1" 2>&1
 check "gate 绿（桩）→ close exit 0" 0 "$?"
 node -e 'const s=require(process.argv[1]);process.exit(s.stage==="done"?0:1)' "$CL/.ai/tasks/close-demo/state.json"
 check "state 翻到 done" 0 "$?"
-grep -q '^# task: close-demo' "$CL/.ai/verify/CLOSE-GATE-close-demo.log" && r=0 || r=1
-check "gate 日志带归属头（verify-run --task 包装）" 0 "$r"
+grep -q '^# task: close-demo' "$CL/.ai/verify/close-demo/CLOSE-GATE-close-demo.log" && r=0 || r=1
+check "gate 日志带归属头（verify-run --task 包装，按任务分目录）" 0 "$r"
 [ -f "$CL/retro/close-demo-收尾.md" ] && r=0 || r=1
 check "retro 模板按 <slug>-*.md 新规生成" 0 "$r"
 (cd "$CL" && node scripts/ci-verify.mjs --mode ci >/dev/null 2>&1)
@@ -1116,6 +1120,30 @@ check "失败指路（日志路径与还原说明）" 0 "$r"
 node -e 'const fs=require("fs");const p=process.argv[1]+"/package.json";const j=JSON.parse(fs.readFileSync(p));j.scripts.gate="echo gate-stub-ok";fs.writeFileSync(p,JSON.stringify(j,null,2))' "$CL"
 node "$HERE/scripts/harness-cli.mjs" close "$CL" close-demo >"$TMP/cl4" 2>&1
 check "幂等：已 done 再 close → exit 0 且无事可做" 0 "$?"
+
+echo "== 52b. close 阻断越界改动（R1 接线）=="
+# 判据来自复盘最贵的四笔账：共用工作区里别人的改动，会让 diff 解析零命中、让
+# commit 记成 unknown、让跨栈证据误过期。worktree 只解决"建树"，没有命令会因为
+# "树里还有别人的东西"而停下——close 是最后一个能停的地方。
+# 正负向都断：拦住、说清是哪几个文件、放行后的理由真的要落进 state。
+GB="$TMP/closeproj-git"
+mkdir -p "$GB"
+(cd "$GB" && git init -q . && git config user.email t@t.local && git config user.name t)
+CLI init "$GB" >/dev/null 2>&1
+node -e 'const fs=require("fs");const p=process.argv[1]+"/package.json";const j=JSON.parse(fs.readFileSync(p));j.scripts.gate="echo gate-stub-ok";fs.writeFileSync(p,JSON.stringify(j,null,2))' "$GB"
+(cd "$GB" && git add -A >/dev/null 2>&1 && git commit -qm init >/dev/null 2>&1)
+(cd "$GB" && bash scripts/init-harness.sh outside-demo S >/dev/null 2>&1)
+check "建档 outside-demo" 0 "$?"
+echo "别的任务的改动" >> "$GB/README.md"
+node "$HERE/scripts/harness-cli.mjs" close "$GB" outside-demo >"$TMP/cb1" 2>&1
+check "越界改动 → close 拒绝（exit 1）" 1 "$?"
+expect_out "说清是「不属于本任务的改动」" "不属于本任务的改动" "$(cat "$TMP/cb1")"
+expect_out "列出具体文件（不是只说数量）" "README.md" "$(cat "$TMP/cb1")"
+expect_out "给出三条处置路径" "--allow-outside" "$(cat "$TMP/cb1")"
+node "$HERE/scripts/harness-cli.mjs" close "$GB" outside-demo --allow-outside "仓内旧账，与本任务无关" >"$TMP/cb2" 2>&1
+check "--allow-outside → 放行并收尾（exit 0）" 0 "$?"
+node -e 'const s=require(process.argv[1]);const a=(s.meta||{}).outside_ack;process.stdout.write(a&&a.reason&&Array.isArray(a.files)&&a.files.includes("README.md")?"ok":"missing:"+JSON.stringify(a))' "$GB/.ai/tasks/outside-demo/state.json" > "$TMP/cb3" 2>&1
+check "放行的理由与文件清单落进 state.meta.outside_ack（不静默放过）" ok "$(cat "$TMP/cb3")"
 
 echo "== 53. 高于工具的 schema：可以看，不能推 =="
 # 背景：schema 升到 2 之后，几条读取路径对"读不懂"的处理并不一致——

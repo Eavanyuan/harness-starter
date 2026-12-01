@@ -76,6 +76,22 @@ mut() {
         const p = ".skills/harness/references/checklist.md";
         fs.writeFileSync(p, fs.readFileSync(p, "utf8") + "\n追加一行\n追加两行\n");
       ' ;;
+    budget-expired)  # 行数例外过了到期日：权宜变成制度
+      node -e '
+        const fs = require("fs");
+        const c = JSON.parse(fs.readFileSync("harness.config.json", "utf8"));
+        const k = "harness/references/checklist.md";
+        c.skills.referenceLineBudget[k] = { max: 573, until: "2020-01-01", reason: "测试用：已过期" };
+        fs.writeFileSync("harness.config.json", JSON.stringify(c, null, 2));
+      ' ;;
+    budget-nountil)  # 例外没写到期日 —— 本仓 checklist §5 明确禁止
+      node -e '
+        const fs = require("fs");
+        const c = JSON.parse(fs.readFileSync("harness.config.json", "utf8"));
+        const k = "harness/references/checklist.md";
+        c.skills.referenceLineBudget[k] = { max: 573, reason: "测试用：无到期日" };
+        fs.writeFileSync("harness.config.json", JSON.stringify(c, null, 2));
+      ' ;;
     dupref)      # 复制一份参考文档：同主题两份、行几乎全同
       node -e '
         const fs = require("fs");
@@ -169,6 +185,10 @@ expect "外部素材声明了来源却没写 commit 锚" 1 "没写 commit 锚" "
 expect "外部素材带 commit 锚则放行" 0 "-" "mut upstream-sha"
 
 expect "参考文档超过行数预算" 1 "超过预算" "mut overbudget"
+
+# 例外的到期日（2026-12-01 补）：钉住"只许减不许增"却不写到期日，半年后它就成了制度。
+expect "行数例外过期 → 判红（到期必须重新决定）" 1 "到期" "mut budget-expired"
+expect "行数例外没写到期日 → 判红" 1 "没有写 until" "mut budget-nountil"
 
 expect "同主题两份参考（行重复 >80%）" 1 "行重复" "mut dupref"
 

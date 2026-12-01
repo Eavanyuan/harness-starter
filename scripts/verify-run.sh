@@ -141,16 +141,32 @@ if git rev-parse --git-dir >/dev/null 2>&1; then
   ' 2>/dev/null || true)"
 fi
 
+# 任务名会变成目录名，用与 todo-id 同一套字符集：允许 `../` 等于允许把日志写到
+# .ai/verify 之外，而"证据落在别处"不会被任何判据看见——这正是最贵的一类失败。
+if [ -n "$TASK" ] && ! printf '%s' "$TASK" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'; then
+  echo "[verify] --task 只能用字母 / 数字 / . _ -（字母或数字开头，≤64 位），收到：${TASK}" >&2
+  exit 64
+fi
+
 mkdir -p .ai/verify
-LOG=".ai/verify/${ID}.log"
+# 按任务分目录（方案 R6，2026-12-01）：扁平命名空间里两个任务都用 `T1` 就会互相覆盖，
+# 而上一版只能靠"被引用就拒绝覆盖"事后拦住——它拦得住误覆盖，拦不住"两个任务都
+# 想叫 T1"这件事本身。声明了 --task 就写进 .ai/verify/<task>/，id 与任务各归各位。
+# 不带 --task 仍写扁平：老日志、老脚本、CI 都还在这条路径上，一分不变。
+if [ -n "$TASK" ]; then
+  mkdir -p ".ai/verify/${TASK}"
+  LOG=".ai/verify/${TASK}/${ID}.log"
+else
+  LOG=".ai/verify/${ID}.log"
+fi
 
 # 归属检查：不悄悄覆盖别人已经当作证据引用的日志。
-# 只有 id 被某个 state.json 的 verify.log_path 指到时才算"别人的"；没被引用的
+# 只有 $LOG 被某个 state.json 的 verify.log_path 指到时才算"别人的"；没被引用的
 # 同名文件（比如你自己上一次的临时产物）照旧直接覆盖。
 claimers=()
 for f in .ai/tasks/*/state.json; do
   [ -f "$f" ] || continue
-  if grep -qF ".ai/verify/${ID}.log" "$f" 2>/dev/null; then
+  if grep -qF "$LOG" "$f" 2>/dev/null; then
     claimers+=("$(basename "$(dirname "$f")")")
   fi
 done

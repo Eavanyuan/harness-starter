@@ -49,6 +49,8 @@ export function usage() {
       带 --confirm 才建任务档案；未答的待决问题用 resume 回答，回答之前流程不往下走。
 
   node scripts/harness-cli.mjs runtime <target> --spawn_agents yes|no --shell yes|no --ask_user yes|no [--reset] [--by <名字>]
+      把宿主会话的能力自检结论写回 harness.config.json（orchestrator 不再逐会话试错）。
+      已知结论不许静默退回 unknown；重置必须 --reset --by 记名。
 
   node scripts/harness-cli.mjs worktree <ensure|status|drop|list> [<task>] [--project <id>] [--root <dir>] [--dry-run] [--json] [--force]
       一任务一工作树（方案 R1）：把任务内的验证与提交关进独立工作树，
@@ -56,12 +58,13 @@ export function usage() {
       ensure 幂等（分支已存在就挂上去，不强建）；status 列越界改动（退出码 1 = 需要你看一眼，
       3 = 树还没建）；drop 只删自己算得出名字的那条，分支一律保留。
 
-  node scripts/harness-cli.mjs close <target> <slug> [--by <名字>]
-      任务一键收尾：自动补 gate TODO → bootstrap(impl) 跑全量 gate（verify-run --task 包装，
-      日志带归属头）→ 绿则翻 done 并记 ci/retro；红则状态还原并指路日志。
+  node scripts/harness-cli.mjs close <target> <slug> [--by <名字>] [--allow-outside "<理由>"]
+      任务一键收尾：自动补 gate TODO → 校验越界改动 → bootstrap(impl) 跑全量 gate
+      （verify-run --task 包装，日志带归属头）→ 绿则翻 done 并记 ci/retro；红则状态还原并指路日志。
       幂等（已 done 直接返回）；retro 缺则按 <slug>-*.md 新规生成模板。
-      把宿主会话的能力自检结论写回 harness.config.json（orchestrator 不再逐会话试错）。
-      已知结论不许静默退回 unknown；重置必须 --reset --by 记名。
+      越界改动 = 脏文件不在 todos[].files、也不在 .ai/ 与 retro 里。默认拒绝——那是
+      别的任务/别的会话正在改的东西，在它上面收尾等于把别人的半成品算成自己的交付。
+      确实是仓内旧账时才用 --allow-outside，理由与文件清单会记进 state.meta.outside_ack。
 
   node scripts/harness-cli.mjs resume <target> <slug> --from DECISIONS.md --by <决策人>
       读回决策单里填好的「回填：」行。--from 的路径先按当前目录、再按 .ai/tasks/<slug>/ 解析。
@@ -144,6 +147,43 @@ export function writeAtomic(abs, content) {
 
 export function nowIso() {
   return new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+}
+
+/**
+ * 工作区的脏文件清单（相对仓库根）。git 跑不了返回 null——调用方要区分
+ * "很干净"与"问不出来"，这两件事混成空数组，等于门禁在最该说话时沉默。
+ */
+export function gitDirty(cwd) {
+  const r = spawnSync('git', ['-C', cwd, 'status', '--porcelain'], { encoding: 'utf8' });
+  if (r.status !== 0) return null;
+  return String(r.stdout || '')
+    .split('\n')
+    .filter(Boolean)
+    // porcelain 是 "XY path"；重命名是 "XY old -> new"，取新路径
+    .map((l) => l.slice(3).trim().replace(/^.* -> /, ''))
+    .filter(Boolean);
+}
+
+/**
+ * 越界判定：脏文件既不在本任务的 `todos[].files` 里，也不在 `.ai/` 下，也不在 extra 里。
+ *
+ * 这套判据只有一个实现，两处消费：`worktree status`（提示）与 `close`（阻断）。
+ * 为什么必须同源：两处各写一份，迟早出现"status 说干净、close 说越界"——
+ * 那种分歧里两边看起来都对，是最难查的一类。
+ *
+ * 允许 `.ai/` 是因为状态与证据本来就该随时可写；extra 给 close 用（retro 等
+ * 由 artifacts 声明、但不进 todos 的产物）。
+ */
+export function dirtyOutsideDeclared(dirtyPaths, state, extra = []) {
+  if (!state) return { violations: dirtyPaths, reason: '没有 state.json，无法判归属' };
+  if (state.corrupt) return { violations: dirtyPaths, reason: 'state.json 无法解析，无法判归属' };
+  const files = new Set();
+  for (const t of state.todos || []) {
+    for (const f of t.files || []) files.add(String(f).replace(/^\.\//, ''));
+  }
+  for (const f of extra) if (f) files.add(String(f).replace(/^\.\//, ''));
+  const allowed = (p) => files.has(p) || p.startsWith('.ai/');
+  return { violations: dirtyPaths.filter((p) => !allowed(p)), reason: null };
 }
 
 export function readManifest(target) {

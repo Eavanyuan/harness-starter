@@ -14,9 +14,10 @@
  *
  * 用法：
  *   node scripts/ledger-report.mjs [--days 30] [--top 10] [--json]
+ *   node scripts/ledger-report.mjs --known      # 只看放宽口径（R2 的 known 项）
  *   HARNESS_LEDGER_DIR 可指向别的账本目录（自测/多仓库时用）。
  */
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -26,9 +27,11 @@ const argv = process.argv.slice(2);
 let days = 30;
 let top = 10;
 let json = false;
+let knownOnly = false;
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === '--json') json = true;
+  else if (a === '--known') knownOnly = true;
   else if (a === '--days' || a === '--top') {
     const v = argv[i + 1];
     if (!v || v.startsWith('--') || !/^\d+$/.test(v)) {
@@ -40,10 +43,88 @@ for (let i = 0; i < argv.length; i++) {
     i++;
   } else {
     console.error(`[ledger] 未知参数：${a}`);
-    console.error('用法：node scripts/ledger-report.mjs [--days N] [--top N] [--json]');
+    console.error('用法：node scripts/ledger-report.mjs [--days N] [--top N] [--known] [--json]');
     process.exit(64);
   }
 }
+
+/**
+ * 放宽口径的读取端（2026-12-01 补）。
+ *
+ * 为什么必须有：R2 把"挡不挡"从"过没过"里拆出来之后，`verdict=known` 就成了
+ * 唯一的放宽通道。风险表写着"known 项必须在 retro 里出计数，被看到才不会被滥用"，
+ * 但当时没有任何程序在数它——登记处只写不读，正是 ledger 自己曾经犯过的错
+ * （见本文件开头）。这里把它接上：谁放宽了、放宽了几次、放宽在哪条检查上。
+ *
+ * 数据源是 state.json 的 gate_result.checks[]（唯一事实源，不另存一份）。
+ */
+function collectKnown(root) {
+  const dir = process.env.HARNESS_TASKS_DIR || join(root, '.ai/tasks');
+  const out = [];
+  if (!existsSync(dir)) return out;
+  let dirs = [];
+  try {
+    dirs = readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+  } catch {
+    return out;
+  }
+  for (const slug of dirs) {
+    const p = join(dir, slug, 'state.json');
+    if (!existsSync(p)) continue;
+    let st;
+    try {
+      st = JSON.parse(readFileSync(p, 'utf8'));
+    } catch {
+      continue; // 坏 state 由 doctor/verify 报，报表不重复喊
+    }
+    const checks = (st.gate_result && Array.isArray(st.gate_result.checks)) ? st.gate_result.checks : [];
+    for (const c of checks) {
+      // 缺 verdict 的旧记录按最严解释（与 gateCheckBlocks 同口径），不算 known。
+      if (c.verdict !== 'known') continue;
+      out.push({
+        task: slug,
+        stage: (st.gate_result && st.gate_result.stage) || st.stage || '?',
+        name: c.name || '?',
+        scope: c.scope || 'diff',
+        items: Array.isArray(c.items) ? c.items.filter((i) => i.verdict === 'known').map((i) => i.fingerprint) : [],
+      });
+    }
+  }
+  return out;
+}
+
+const known = collectKnown(ROOT);
+
+if (knownOnly) {
+  if (json) {
+    console.log(JSON.stringify({ known_total: known.length, entries: known }, null, 2));
+    process.exit(0);
+  }
+  if (!known.length) {
+    console.log('[known] 没有任何 verdict=known 的门禁项 —— 放宽通道一次没用过。');
+    console.log('[known] 这是好消息，也是提醒：它没被用过，不代表下次不会用。');
+    process.exit(0);
+  }
+  const byName = new Map();
+  for (const k of known) byName.set(k.name, (byName.get(k.name) || 0) + 1);
+  console.log(`[known] 放宽口径共 ${known.length} 次，涉及 ${new Set(known.map((k) => k.task)).size} 个任务：`);
+  for (const [n, c] of [...byName.entries()].sort((a, b) => b[1] - a[1]).slice(0, top)) {
+    console.log(`  ${String(c).padStart(4)}  ${n}`);
+  }
+  const byTask = [...new Map(known.map((k) => [k.task, 0])).keys()];
+  for (const t of byTask) {
+    const rows = known.filter((k) => k.task === t);
+    console.log(`\n  ${t}（${rows.length}）`);
+    for (const r of rows) {
+      const items = r.items.length ? `  ← ${r.items.join(', ')}` : '';
+      console.log(`    · [${r.stage}/${r.scope}] ${r.name}${items}`);
+    }
+  }
+  console.log('\n  怎么看：同一个 name 反复出现 = 那条判据不该是阻断级，改判据；');
+  console.log('  同一任务里堆了多条 = 有人在用"登记已知"消化本该修的问题，回看 retro。');
+  process.exit(0);
+}
+
 
 const dir = process.env.HARNESS_LEDGER_DIR || join(ROOT, '.ai/ledger');
 const file = join(dir, 'deny.jsonl');
@@ -51,6 +132,7 @@ const file = join(dir, 'deny.jsonl');
 if (!existsSync(file)) {
   console.log(`[ledger] 没有账本：${file}`);
   console.log('[ledger] 这说明还没发生过拦截，或者门禁根本没接上（后者先跑 npm run doctor）。');
+  if (known.length) console.log(`[ledger] 另有 ${known.length} 条 verdict=known 的门禁放宽记录，看：--known`);
   process.exit(0);
 }
 

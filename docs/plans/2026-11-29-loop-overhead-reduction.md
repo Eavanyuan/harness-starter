@@ -577,3 +577,59 @@ glob）；`verify.mjs` 的 `parseLogScope()` 读到它就把"新鲜"从"时间"�
 
 原注释写"34 段"，实际早就是 46 段（现在 47）。一个没人维护的数字比没有数字更坏：
 它让读的人以为自己知道规模。改成"段数以 `npm run gate` 启动那一行打印的为准"。
+
+---
+
+## 8 收口（批 5）— 2026-12-01
+
+十条落地之后又过了一轮实际使用，欠账清单分两类：方案自己认下的（§7 里写明"本次没做"），
+和查仓库才发现的（方案没写，因为当时没看到）。
+
+### 8.1 方案自己认下的四笔，这次补齐三笔
+
+| 项 | 处置 |
+|---|---|
+| **R6 日志按任务分目录** | 补上了。`verify-run.sh` 声明 `--task` 时写 `.ai/verify/<task>/<id>.log`；任务名与 todo-id 走同一套字符集校验（它也会变成目录名）。三个读取方（`doctor` 性能预算、`architect-check` F5、`verify-rotate` 轮转）改读同一个 `listEvidenceLogs()`——R6 当初不敢做，是因为"改一处会让三处静默漏读"，而漏读的表现是分母变小、结论照旧，不会红。现在三处同源，测试钉住"只扫两层"（更深的不算证据）。上一版靠"被引用就拒绝覆盖"事后兜底，现在两个任务用同一个 id 也不再撞。 |
+| **R2 未接 close/doctor** | 接了 close 的另一半，但不是消费 `checks`：close 现在拦的是**越界改动**（见 8.2），比读 `gate_result` 更靠前。`doctor` 仍不判门禁——它体检的是配置与接线，判门禁是 verify 的职责，为了"共用口径"去造一个假消费点没有意义。 |
+| **R7 拆 573 行 checklist** | 仍然不拆，但把"钉住"变成**有到期日的例外**：`referenceLineBudget` 支持 `{max, until, reason}`，过期直接判红。理由：那 573 行是 39 个编号失效点，不是重复内容；拆开要逐节判断归属，拆错会丢知识，而 `--sections` 已经解决了"只读相关几节"。真正的问题是那个 pin 没有到期日——本仓 checklist §5 点名的失效点，它自己犯了。 |
+| **R8 预算墙** | 仍是定义层约束，仓库里没有运行时可验证的东西。这条不再假装能修：`test:agents` 验的是生成物一致，不是条款被执行。 |
+
+### 8.2 close 校验越界改动（R1 从"可用"变成"默认"）
+
+R1 落地后只有 `task-loop` 和手敲的 `harness worktree` 在用，交互路径没人被强制。于是
+同一个工作树里两个会话各改各的，一天撞了两次，其中一次把我的门禁撞出瞬时红。
+
+现在 `close` 在跑 gate 之前先判：`git status` 里的每个脏文件，必须命中 `todos[].files`、
+`.ai/`、或本次 retro；否则拒绝收尾。判据与 `worktree status` **同源**（抽到 `shared.mjs`），
+两处各写一份就会出现"status 说干净、close 说越界"这种两边都对的分歧。
+
+拒绝时给三条路：补进 `todos[].files`（它本来就该在改动清单里）／还回去（多半是别人的半成品）／
+`--allow-outside "<理由>"` 认下仓内旧账。放行不是静默的：`state.meta.outside_ack` 记下时间、
+理由、文件清单（>50 个截断并标 `truncated`）。
+
+非 git 仓库（演练夹具、纯文档目录）跳过检查并明写"这次收尾没有改动归属这层证据"——
+问不出来时沉默才是最坏的。
+
+### 8.3 查仓库才发现的五笔
+
+| 发现 | 处置 |
+|---|---|
+| **`sigFromText` 取到的是用例标题** | 实测 TDasset `V1b.log`（11774 用例全量）：抽出的是 `[INFO] Running … 抛 CommentException 而非 NPE`——Maven 把显示名打进 INFO 行，名字里带 "Exception" 就被当成失败签名。每次改用例名就换一个签名，登记处永远匹配不上，而且**不会红**（红变新问题，只是白诊断一轮）。现在排除 INFO/DEBUG 与汇总行，断言形状（`expected: X but was: Y`）优先。 |
+| **ENV-001 没有指纹** | 补上 `TransactionTest$IndexTransactionTest`。证据是现成的两份日志：全量跑 `expected: <1> but was: <2>` 两条失败，单跑该测试 4 个用例全绿——顺序相关这件事就这么被钉死了。 |
+| **`tdc-backend` 没有技能** | 新增 `.skills/tdc-backend/SKILL.md`，写进去的都是本仓实测事实：根 pom 的 surefire 配了 `skipTests=true`（`mvn test` 零用例却 BUILD SUCCESS）、`-pl` 必须带 `-am`、单类验证要加 `-Dsurefire.failIfNoSpecifiedTests=false`。没有编"Java 项目通常怎样"——那类规则会被 CR 打回。 |
+| **R2 的 known 计数没有出口** | 风险表写"known 项必须在 retro 里出计数"，但没有任何程序在数它——登记处只写不读，正是 `ledger-report` 开头自我批评过的错。新增 `--known`：从 `state.json` 的 `gate_result.checks[]` 聚合，报任务/阶段/检查名/命中指纹。close 生成的 retro 模板加了一栏，收尾时直接提示命令。 |
+| **放行条 2026-12-07 到期** | 不是续期，是判存废：那条授权的是已经落库的 ask-cross-tenant 改动，任务已 close → 删行。doctor 的判据本来就写着"续期只是在推迟判定"。 |
+| **新技能让「开箱 check:skills 绿」变红** | 加了 `tdc-backend` 之后，全新项目里这条断言红了：`.skills` 是整套随包携带的，装到没有这个栈的项目里就成了"栈不存在、技能还在"。改成 **init 按 `projects[].id ∪ extraStacks` 裁剪技能目录**——装什么栈带什么技能。这不是为过测试而改：带过去跑不动的技能，红的原因与用户的项目毫无关系。 |
+
+### 8.4 一条我报错了、查证后撤回的
+
+上一轮说"52 份 state 没有 `schema_version`"——**错的**。版本号在 `state.meta.schema_version`，
+且 `loadState` 每次都 `migrate`，写入口即升级点（实测：v1 文件跑一次 `state todo add` 变成 v3）。
+51 份停在 v1 是因为它们自 R4 之后没被写过，属预期。没有改动。
+
+### 8.5 现在的状态
+
+`npm run gate` 全绿；`doctor` 通过，提醒从 4 条降到 3 条（少的是 `tdc-backend` 没技能），
+剩下三条是既有外部依赖（deepseek 无 hook、飞书词表未配、GitLab 未接入），与本仓判据无关。
+
+仍未做的只有 §6 那五条验收指标——它们要下一轮同类任务才可能被测量，现在没有数据。
