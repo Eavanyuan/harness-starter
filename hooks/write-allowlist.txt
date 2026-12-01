@@ -79,3 +79,5 @@ scripts/resolve-skills.mjs    | R7 按任务类型给技能最小集 | 2026-12-3
 scripts/check-skills.mjs      | R7 配套校验：声明的最小集与实际加载一致 | 2026-12-30
 agents/code-reviewer.agent.md | R2 关口声明作用域+基线 / R8 评审降为抽样器+预算墙 | 2026-12-30
 scripts/gate-parallel.mjs     | 注释写"34 段"实为 46 段，改成描述性表述不再写数字 | 2026-12-30
+
+scripts/lib/feishu-ask.mjs | 修复跨租户 AT 块拒追问评论（ask-cross-tenant，!1847 提交单实测） | 2026-12-07 | 2026-12-01
