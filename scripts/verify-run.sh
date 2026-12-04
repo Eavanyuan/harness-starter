@@ -263,6 +263,41 @@ done < <(
   ' "$BENCH" | sort
 )
 
+# ---- 兜底：非 Maven 套件从 stdout 的结论行取数（2026-12-04）----
+#
+# 上面的聚合只认 */target/surefire-reports/*.txt，于是 JS/bash 套件永远是 0：
+# `# tests` 行整条不写，账本 tests_total 记 null。后果实测过——retro 里 5 个任务
+# 各跑两遍、10 份产证全是 null，ledger-report --compare 的「用例数不降」守卫
+# 在这类项目上一次都没生效过；表里那列 0 还会被读成"真的没跑用例"。
+#
+# 兜底只认测试脚本自己的统一收尾行 `结果：N 通过，M 失败`（test/*.sh 通用形态，
+# 允许 ANSI 颜色码，也允许省略「，M 失败」）。与 surefire **二选一不相加**：
+# mvn 场景下 stdout 里可能同时出现同样的行，相加就是双计。
+#
+# 为什么可以直接求和：串联命令（a && b && c）与 gate 都是每个子套件各打一条，
+# 父进程不另打聚合行——已核对 gate-parallel.mjs / ci-verify.mjs / package.json
+# 均不产出该行。脚本里"看起来有多条"的那几个（gate-regressions 等）是把结论行
+# 写进 fixture 文件、或 `>/dev/null` 的嵌套跑，不进本进程 stdout。
+#
+# 已知边界：completeness / handoff / perf-checks 等套件收尾文案不是这个形态
+# （打「通过 N，失败 M」或「全部通过：N 项」），这一版取不到，仍记 null。
+# 宁可留空也不猜——编一个数字会让"用例数没降"这句守卫变成假绿。
+TESTS_SOURCE="surefire-reports，非 stdout"
+if [ "$TESTS_TOTAL" -eq 0 ]; then
+  stdout_counts="$(node -e '
+    const fs = require("fs");
+    const txt = fs.readFileSync(process.argv[1], "utf8").replace(/\x1b\[[0-9;]*m/g, "");
+    const re = /结果：\s*([0-9]+)\s*通过(?:[，,]\s*([0-9]+)\s*失败)?/g;
+    let t = 0, f = 0, rows = 0, m;
+    while ((m = re.exec(txt)) !== null) { t += Number(m[1]); f += Number(m[2] || 0); rows++; }
+    if (rows) process.stdout.write(t + " " + f + " " + rows);
+  ' "$OUT" 2>/dev/null || true)"
+  if [ -n "$stdout_counts" ]; then
+    read -r TESTS_TOTAL TESTS_FAIL stdout_rows <<<"$stdout_counts"
+    TESTS_SOURCE="stdout 结论行 ${stdout_rows} 条，非 surefire"
+  fi
+fi
+
 OUT_LINES="$(wc -l <"$OUT" | tr -d ' ')"
 
 # ---- 套件结论摘要（永不截断）----
@@ -411,7 +446,7 @@ fi
   # 没有报告就不写这一行：写个 total=0 等于伪造一条「跑了 0 个用例」的结论，
   # 而 checkAuditTestsMatch 会拿它去对账，把「没统计到」变成「对不上」。
   if [ "$TESTS_TOTAL" -gt 0 ]; then
-    echo "# tests: total=${TESTS_TOTAL} failures=${TESTS_FAIL} errors=${TESTS_ERR} skipped=${TESTS_SKIP}（来源 surefire-reports，非 stdout）"
+    echo "# tests: total=${TESTS_TOTAL} failures=${TESTS_FAIL} errors=${TESTS_ERR} skipped=${TESTS_SKIP}（来源 ${TESTS_SOURCE}）"
   fi
   # 选测在 # tests 之后：parseExitCode 只扫前 5 行，插到前面会把 exit_code 挤出窗口。
   [ -n "$SELECTION" ] && echo "# test-selection: ${SELECTION}"

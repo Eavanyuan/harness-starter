@@ -114,6 +114,17 @@ check "tests_total 取自 surefire（不是 stdout）" 5 "$(printf '%s' "$usage_
 check "脏树时 commit 记 null（不伪造可复现性）" null "$(printf '%s' "$usage_line" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{console.log(JSON.parse(s).commit)})')"
 rm -rf "$D"
 
+echo "== 8b. usage 账本：非 Maven 套件也必须有 tests_total（否则「用例数不降」是空守卫）=="
+# 实测过的坑：只认 surefire 时，retro 5 个任务 10 份产证的 tests_total 全 null，
+# ledger-report --compare 那列恒 0，等于守卫从来没跑过。
+D="$(new_env)"
+vr "$D" T2 -- bash -c 'printf "结果：12 通过，0 失败\n"'
+line2="$(tail -1 "$D/.ai/ledger/usage.jsonl" 2>/dev/null)"
+check "stdout 结论行的用例数进了账本" 12 "$(printf '%s' "$line2" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{console.log(JSON.parse(s).tests_total)})')"
+check "头里说清来源是 stdout 而非 surefire" ok "$(grep -q '来源 stdout 结论行 1 条' "$D/.ai/verify/T2.log" && echo ok || echo missing)"
+check "无结论行时仍是 null（不编 0）" null "$( printf '%s' "$(vr "$D" T3 -- true; tail -1 "$D/.ai/ledger/usage.jsonl")" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{console.log(JSON.parse(s).tests_total)})')"
+rm -rf "$D"
+
 echo "== 9. HARNESS_LEDGER=off：证据照出，账本不写（观测可关，判定不受影响）=="
 D="$(new_env)"
 export HARNESS_LEDGER=off

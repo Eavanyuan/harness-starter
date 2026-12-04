@@ -269,6 +269,38 @@ check "task 与 select 可并用" 2 "$(grep -cE '^# (task|test-selection):' .ai/
 bash scripts/verify-run.sh S6 -- echo ok >/dev/null 2>&1
 check "未传 --select 不写该行（向后兼容）" 0 "$(grep -c '^# test-selection:' .ai/verify/S6.log)"
 
+echo "== 15. 非 Maven 套件的用例数：stdout 结论行兜底（2026-12-04）=="
+# 背景：聚合只认 surefire-reports，JS/bash 套件恒 0 → `# tests` 整条消失 →
+# 账本 tests_total 全 null → ledger 的「用例数不降」守卫在本仓库从未生效。
+# 兜底认 test/*.sh 的统一收尾行 `结果：N 通过，M 失败`。
+tests_of() { sed -n 's/^# tests: total=\([0-9]*\) failures=\([0-9]*\).*/\1 \2/p' ".ai/verify/$1.log"; }
+total_of() { sed -n 's/^# tests: total=\([0-9]*\).*/\1/p' ".ai/verify/$1.log"; }
+
+bash scripts/verify-run.sh T10 -- bash -c 'printf "结果：12 通过，0 失败\n"' >/dev/null 2>&1
+check "stdout 结论行取到总数" "12 0" "$(tests_of T10)"
+check "标明来源不是 surefire" 1 "$(grep -c '来源 stdout 结论行 1 条，非 surefire' .ai/verify/T10.log)"
+check "兜底行没把 exit_code 挤出前 5 行" 1 "$(head -5 .ai/verify/T10.log | grep -c '^# exit_code: 0$')"
+
+bash scripts/verify-run.sh T11 -- bash -c 'printf "\033[32m结果：9 通过\033[0m\n"' >/dev/null 2>&1
+check "ANSI 颜色码与省略「失败」段都能解析" "9 0" "$(tests_of T11)"
+
+bash scripts/verify-run.sh T12 -- bash -c 'printf "结果：8 通过，3 失败\n"' >/dev/null 2>&1
+check "失败数一并落进头（红也要留下计数）" "8 3" "$(tests_of T12)"
+
+bash scripts/verify-run.sh T13 -- bash -c 'printf "结果：5 通过，0 失败\n结果：7 通过，0 失败\n"' >/dev/null 2>&1
+check "串联多套件求和（不是取最后一条）" "12" "$(total_of T13)"
+
+# 与 surefire 二选一：mvn 跑时 stdout 也可能有同样字样，相加就是双计。
+bash scripts/verify-run.sh T14 -- bash -c '
+  mkdir -p m/target/surefire-reports
+  printf "Tests run: 7, Failures: 0, Errors: 0, Skipped: 0\n" > m/target/surefire-reports/r.txt
+  printf "结果：9 通过，0 失败\n"' >/dev/null 2>&1
+check "surefire 在场时不与 stdout 相加" "7" "$(total_of T14)"
+check "来源仍标 surefire" 1 "$(grep -c '来源 surefire-reports，非 stdout' .ai/verify/T14.log)"
+
+bash scripts/verify-run.sh T15 -- bash -c 'printf "通过 3，失败 0\n"' >/dev/null 2>&1
+check "认不出计数就不写该行（不编 total=0）" 0 "$(grep -c '^# tests:' .ai/verify/T15.log)"
+
 echo
 printf "结果：%d 通过，%d 失败\n" "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1
