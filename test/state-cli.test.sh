@@ -76,6 +76,14 @@ check "重复时没写进文件" "1" "$(field t-add "s.todos.filter(t=>t.id==='T
 check "depends_on 指向不存在的 id 被拒" "1" "$(rc_of todo add T2 --task t-add --text "乙" --depends-on T9)"
 check "未知 flag 被拒（rc=64）" "64" "$(rc_of todo add T2 --task t-add --text "乙" --tests pass)"
 check "非法 id 被拒（会变成日志文件名）" "64" "$(rc_of todo add '../x' --task t-add --text "穿越")"
+# 预期耗时是"声明"不是"上限"：只校验形态（正整数毫秒），不强制必填。
+# 带单位（90s）、0、负数都拒——一个被静默忽略的预算等于没有预算。
+node "$CLI" state todo add T3 --task t-add --text "跑后端单测" --expected-ms 90000 >/dev/null 2>&1
+check "expected-ms 写入数值" "90000" "$(field t-add "s.todos.find(t=>t.id==='T3').expected_ms")"
+check "带单位的 90s 被拒（rc=64）" "64" "$(rc_of todo add T4 --task t-add --text "丙" --expected-ms 90s)"
+check "0 被拒（没声明的意思是空，不是零预算）" "64" "$(rc_of todo add T4 --task t-add --text "丙" --expected-ms 0)"
+node "$CLI" state todo add T5 --task t-add --text "丁" >/dev/null 2>&1
+check "未声明时不写这个字段（默认形态不变）" "false" "$(field t-add "Object.prototype.hasOwnProperty.call(s.todos.find(t=>t.id==='T5'),'expected_ms')")"
 
 echo
 echo "== 4. todo done：没有证据/红证据/缺验收标准一律拒写 =="

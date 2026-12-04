@@ -10,7 +10,7 @@
 
 ## 硬规则（每次都要生效）
 
-1. 验证纪律见 `.ai/rules/verification.md`，五条不裁剪。验证命令**必须**用 `bash scripts/verify-run.sh <todo-id> -- <命令>` 包装——裸跑的日志无标准头，CI 判"未入库"。
+1. 验证纪律见 `.ai/rules/verification.md`，五条不裁剪。验证命令**必须**用 `bash scripts/verify-run.sh <todo-id> -- <命令>` 包装——裸跑的日志无标准头，CI 判"未入库"。知道这一步该多慢时加 `--expected-ms <毫秒>`（或建 TODO 时给 `state todo add --expected-ms`）：超线只提示、不改 exit_code，别把长任务塞进全局预算。
 2. 进度只认 `.ai/tasks/<slug>/state.json`，不认会话记忆。一个任务一份，并行任务不要合并。TODO 完成时 `verify` 是**对象** `{"log_path":"..."}`（不是字符串），`ooda_stage` 用 `audit`（不是 `done`），`audit` 四项齐填。TODO 的 `acceptance` 逐字取自 WBS 验收标准列——它是"做完"的定义，进 `doing` 前必须有（定不出来写 `acceptance_waived` 说明理由）；要改窄走 `deviations`，不许按实现改写。
 3. 改代码前必须加载 `applies_to` 命中的 `.skills/*/SKILL.md`，其 `## Stage 0` 未完成不得动手（读不完等于没有）。
 4. **审查代码（无论正式 CR 还是本地随手审）同样必须先跑 `resolve-skills --diff` 并按命中 skill 的硬规则表逐条核**。不加载 skill 就审 = 凭记忆操作 = 没审。审查产出按 `templates/CR-代码审查记录.md` 格式（含 §0 硬规则逐条核表）。
@@ -53,6 +53,7 @@ node scripts/resolve-skills.mjs --diff      # 本次改动该读哪些，别靠�
 ls .ai/tasks/ && npm run verify:state
 ```
 接手：读 state 确认 stage（rs→…→done 链上），按 `artifacts` 定位产物续跑。**不要凭 git log 推断。**
+阶段切换或上下文将满时，把「已确认事实 / 未决问题 / 下一步 / 关键文件行号」写进 `.ai/tasks/<slug>/handoff.md`——`session_start` 开场会读回前 25 行。它是派生笔记，不是状态源：与 `state.json` 冲突时以 `state.json` 为准。
 
 ## 不许做
 

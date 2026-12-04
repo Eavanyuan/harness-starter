@@ -54,7 +54,8 @@ export function stateUsage(code = 64) {
   console.log(`用法（state.json 只由程序写，不要用编辑器改它）:
   node scripts/harness-cli.mjs state todo add <id> --text <做什么> [--stack <栈>] [--acceptance <可证伪的一句话>]
                                      [--files a,b] [--spec-ref fs#§4.1@<blob7>] [--depends-on T1,T2]
-                                     [--risk HIGH|MEDIUM|LOW] [--skills backend,harness] [--task <slug>]
+                                     [--risk HIGH|MEDIUM|LOW] [--skills backend,harness]
+                                     [--expected-ms <预期耗时毫秒>] [--task <slug>]
   node scripts/harness-cli.mjs state todo done <id> --verify-log .ai/verify/T1.log
                                      --tests <pass|deferred|fail> --ooda <observe|orient|decide|act|audit>
                                      (--compile|--no-compile) (--feature-complete|--no-feature-complete)
@@ -72,6 +73,8 @@ export function stateUsage(code = 64) {
 
 共同约定：
   --task 缺省读 HARNESS_TASK；只有一个任务目录时自动选它（多任务必须显式指定）。
+  --expected-ms 声明这条 TODO 的预期耗时，由 verify-run 用来提醒"跑得比预期慢"。
+  它**不是**超时上限、不中断命令、不改变证据的 exit_code——超了只是一条提示。
   写入前跑与 hook 同源的校验；**这次写入新引入的**失败会被拒（存量历史红不拦）。
   退出码：0 成功 / 1 被拒（校验不过、文件缺失、重复 id） / 3 无变化或已完成 / 64 用法错。`);
   process.exit(code);
@@ -290,7 +293,8 @@ const V = {
   'todo add': {
     spec: {
       __verb: 'todo add', task: VALUE, text: VALUE, stack: VALUE, acceptance: VALUE, files: VALUE,
-      'spec-ref': VALUE, 'depends-on': VALUE, risk: VALUE, skills: VALUE, 'no-acceptance': BOOL,
+      'spec-ref': VALUE, 'depends-on': VALUE, risk: VALUE, skills: VALUE, 'expected-ms': VALUE,
+      'no-acceptance': BOOL,
     },
     run(ctx, t) {
       const { state } = ctx;
@@ -307,6 +311,17 @@ const V = {
       for (const d of deps) {
         if (!(state.todos || []).some((x) => x && x.id === d)) die(`--depends-on 指向不存在的 TODO：${d}`, 1);
       }
+      // 预期耗时是"声明"而不是"上限"：verify-run 拿它判"跑得比预期慢"，
+      // 超了只提示、不中断、不改 exit_code。所以这里只要求是个正整数，
+      // 不强制必填——没声明的任务保持旧行为（只和 .ai/perf/baseline.json 比）。
+      let expectedMs = null;
+      if (t.has('expected-ms')) {
+        const rawMs = String(t.get('expected-ms')).trim();
+        if (!/^[1-9]\d{0,8}$/.test(rawMs)) {
+          die(`--expected-ms 需要正整数毫秒（1..999999999），收到：${rawMs || '(空)'}——不要带单位，120s 写 120000`, 64);
+        }
+        expectedMs = Number(rawMs);
+      }
       const todo = {
         id,
         stack: t.get('stack') || null,
@@ -322,6 +337,7 @@ const V = {
       if (t.get('spec-ref')) todo.spec_ref = t.get('spec-ref');
       if (deps.length) todo.depends_on = deps;
       if (t.get('risk')) todo.risk = t.get('risk');
+      if (expectedMs !== null) todo.expected_ms = expectedMs;
       state.todos = (state.todos || []).concat([todo]);
       return `新增 TODO ${id}（${state.todos.length} 条）`;
     },
@@ -374,7 +390,16 @@ const V = {
         quality_clean: tri('quality-clean'),
       };
       todo.verify = { log_path: rel, exit_code: code, ts: nowIso() };
-      return `${id} → completed（证据 ${rel}）`;
+      // 完成一项 = 天然的阶段小结点。上下文将满时最贵的信息不是"还剩几项"，
+      // 而是"已经确认了什么、下一步从哪接"——那属于 handoff，不属于 state。
+      // 这里只说一句，不生成、不代写：记忆是模型的活，harness 只负责在正确的时候提。
+      const left = (state.todos || []).filter(
+        (x) => x && x.id !== id && x.status !== 'completed' && x.status !== 'done'
+      ).length;
+      const hint = left
+        ? `\n[state] 还剩 ${left} 项；若本段上下文已过大半，先更新 .ai/tasks/${ctx.slug}/handoff.md（已确认事实 / 未决问题 / 下一步 / 关键文件行号），再继续。`
+        : '';
+      return `${id} → completed（证据 ${rel}）${hint}`;
     },
   },
 

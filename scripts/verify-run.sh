@@ -6,6 +6,13 @@
 #   bash scripts/verify-run.sh V1 -- pnpm run test:unit
 #   bash scripts/verify-run.sh --select backend T1 -- mvn -q test        # 记录选测结论
 #   bash scripts/verify-run.sh --task tda-config --select backend T1 -- …  # 也可两者并用
+#   bash scripts/verify-run.sh --task tda --expected-ms 90000 T1 -- …      # 声明预期耗时
+#
+# --expected-ms 是**声明**，不是短路器：超了只在 stderr 提示并把结论写进日志头，
+# 不中断命令、不改 exit_code、不影响任何判据。放在这里的原因是"多慢算慢"只有
+# 写命令的人知道——全局的 testSuiteMaxMs 会把一个本该跑 8 分钟的冒烟判成退化，
+# 也会把一个本该 20 秒的单元测试放过到 4 分钟。没给 --expected-ms 时，
+# 若声明了 --task，读 .ai/tasks/<task>/state.json 里该 TODO 的 expected_ms。
 #
 # 日志写到 .ai/verify/<id>.log，头部固定 5 行（另有可选的 # task / # tests /
 # # test-selection / # scope），供 hooks/lib/verify.mjs 机器校验（exit_code 只认前 5 行，
@@ -44,14 +51,15 @@ export BASH_ENV="$PIPEFAIL_ENV"
 # 发现那份证据已经不是我原来跑的东西。判据不报错，才是这类事故最贵的地方。
 TASK="${HARNESS_TASK:-}"
 SELECT_PROJECT=""
+EXPECTED_MS=""
 
-if [ "${1:-}" = "--task" ] || [ "${1:-}" = "--select" ]; then
+if [ "${1:-}" = "--task" ] || [ "${1:-}" = "--select" ] || [ "${1:-}" = "--expected-ms" ]; then
   while [ $# -gt 0 ]; do
     case "${1:-}" in
       --task)
         TASK="${2:-}"
         if [ -z "$TASK" ]; then
-          echo "用法: bash scripts/verify-run.sh [--task <任务名>] [--select <project>] <todo-id> -- <command...>" >&2
+          echo "用法: bash scripts/verify-run.sh [--task <任务名>] [--select <project>] [--expected-ms <毫秒>] <todo-id> -- <command...>" >&2
           exit 64
         fi
         shift 2
@@ -59,7 +67,15 @@ if [ "${1:-}" = "--task" ] || [ "${1:-}" = "--select" ]; then
       --select)
         SELECT_PROJECT="${2:-}"
         if [ -z "$SELECT_PROJECT" ]; then
-          echo "用法: bash scripts/verify-run.sh [--task <任务名>] [--select <project>] <todo-id> -- <command...>" >&2
+          echo "用法: bash scripts/verify-run.sh [--task <任务名>] [--select <project>] [--expected-ms <毫秒>] <todo-id> -- <command...>" >&2
+          exit 64
+        fi
+        shift 2
+        ;;
+      --expected-ms)
+        EXPECTED_MS="${2:-}"
+        if ! printf '%s' "$EXPECTED_MS" | grep -Eq '^[1-9][0-9]{0,8}$'; then
+          echo "[verify] --expected-ms 需要正整数毫秒（1..999999999），收到：${EXPECTED_MS:-（空）}——120s 写 120000" >&2
           exit 64
         fi
         shift 2
@@ -70,7 +86,7 @@ if [ "${1:-}" = "--task" ] || [ "${1:-}" = "--select" ]; then
 fi
 
 if [ $# -lt 3 ] || [ "$2" != "--" ]; then
-  echo "用法: bash scripts/verify-run.sh [--task <任务名>] [--select <project>] <todo-id> -- <command...>" >&2
+  echo "用法: bash scripts/verify-run.sh [--task <任务名>] [--select <project>] [--expected-ms <毫秒>] <todo-id> -- <command...>" >&2
   exit 64
 fi
 
@@ -334,6 +350,55 @@ if [ -n "$SELECT_PROJECT" ]; then
   fi
 fi
 
+# ---- 耗时与预期预算（P1，2026-12-04）----
+# 耗时必须用**毫秒**差，不能用 started/finished 两个 ISO 秒级时间戳相减。
+#
+# 上一版就是拿 START/END 相减的：精度只有 1000ms，于是 1s 量级的用例测出来是 0 或 1000，
+# 抖动 ±1000ms。后果不是"数字难看"，而是 test/perf-checks 不敢在小用例上断言档位——
+# 四个用例各自把 sleep 撑到 4.0s 才够信噪比，白等 12s（接进 CI 就是 12s × 每次推送）。
+#
+# 起点 $BENCH 本来就是毫秒（上面判 surefire 报告新鲜度也用它），只是终点没记。
+# 现在并行记一个 $BENCH_END（都是 Date.now() 口径，同一时钟，不受秒截断影响），
+# 耗时降级为一次 shell 减法——顺带省掉原来那次 node 进程。日志头仍写秒级 ISO 时间戳：
+# 那是给人读的，"什么时候跑的"，1s 精度足够。
+DURATION_MS=""
+if [ -s "$BENCH" ] && [ -s "$BENCH_END" ]; then
+  DURATION_MS=$(( $(cat "$BENCH_END") - $(cat "$BENCH") ))
+fi
+case "$DURATION_MS" in ''|*[!0-9]*) DURATION_MS=0 ;; esac
+[ "$DURATION_MS" -lt 0 ] && DURATION_MS=0
+
+# 没显式给 --expected-ms 时，读任务里为该 TODO 声明的预期耗时。
+# 读不到就当作没声明——不猜、不套全局默认值：一个"猜出来的预算"比没有预算
+# 更容易让人相信它，而它跟这条命令的真实成本可能差一个数量级。
+if [ -z "$EXPECTED_MS" ] && [ -n "$TASK" ] && [ -f ".ai/tasks/${TASK}/state.json" ]; then
+  EXPECTED_MS="$(node -e '
+    try {
+      const fs = require("fs");
+      const st = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      const hit = (st.todos || []).find((t) => t && t.id === process.argv[2]);
+      const ms = hit && Number(hit.expected_ms);
+      if (Number.isFinite(ms) && ms > 0) process.stdout.write(String(Math.floor(ms)));
+    } catch { /* state 坏了由 doctor/verify 报，这里不抢着喊 */ }
+  ' ".ai/tasks/${TASK}/state.json" "$ID" 2>/dev/null || true)"
+  case "$EXPECTED_MS" in ''|*[!0-9]*) EXPECTED_MS="" ;; esac
+fi
+
+# 预算结论进日志头（第 5 行窗口之外），供 doctor / architect F5 与事后复盘读；
+# 超线只提示，**exit_code 不因此改变**——判据只认命令自己的退出码。
+BUDGET_LINE=""
+if [ -n "$EXPECTED_MS" ] && [ "$EXPECTED_MS" -gt 0 ]; then
+  BUDGET_RATIO=$(( DURATION_MS * 100 / EXPECTED_MS ))
+  BUDGET_VERDICT="within"
+  if [ "$BUDGET_RATIO" -ge 150 ]; then
+    BUDGET_VERDICT="over"
+    echo "[budget] 🟡 ${ID} 实际 ${DURATION_MS}ms，是声明 ${EXPECTED_MS}ms 的 ${BUDGET_RATIO}%——" >&2
+    echo "[budget]    先分清「任务真的变重」和「命令写宽了」（如漏加 -Dtest、整目录跑）；" >&2
+    echo "[budget]    确认变重后用 state todo add --expected-ms 调整声明，别把提示当噪音关掉。" >&2
+  fi
+  BUDGET_LINE="# budget: declared=${EXPECTED_MS}ms actual=${DURATION_MS}ms ratio=${BUDGET_RATIO}% verdict=${BUDGET_VERDICT}"
+fi
+
 {
   echo "# cmd: ${CMDLINE}"
   echo "# started: ${START}"
@@ -353,6 +418,8 @@ fi
   # 作用域同理放在 5 行窗口之外（exit_code 仍是第 4 行）。verify.mjs 只在"声明了 scope"
   # 时才改判新鲜度；旧日志没有这一行，行为一分不变。
   [ -n "$SCOPE" ] && echo "# scope: ${SCOPE}"
+  # 预算结论同样在 5 行窗口之外：exit_code 仍是第 4 行，旧读者一分不变。
+  [ -n "$BUDGET_LINE" ] && echo "$BUDGET_LINE"
   # 摘要段的位置是硬约束：# tests 之后、output 之前。
   # parseExitCode 只扫前 5 行、checkAuditTestsMatch 只在前 4000 字节里找 `# tests`，
   # 插在这里两个口径都不动；插到头部前面就会把 exit_code 挤出窗口。
@@ -385,22 +452,8 @@ fi
 # 超基线 50% → 🟡 警告；超 100% → 🔴 提醒 architect；低于基线 50% → 提示更新基线（性能改善）。
 PERF_DIR=".ai/perf"
 PERF_BASELINE="${PERF_DIR}/baseline.json"
-# 耗时必须用**毫秒**差，不能用 started/finished 两个 ISO 秒级时间戳相减。
-#
-# 上一版就是拿 START/END 相减的：精度只有 1000ms，于是 1s 量级的用例测出来是 0 或 1000，
-# 抖动 ±1000ms。后果不是"数字难看"，而是 test/perf-checks 不敢在小用例上断言档位——
-# 四个用例各自把 sleep 撑到 4.0s 才够信噪比，白等 12s（接进 CI 就是 12s × 每次推送）。
-#
-# 起点 $BENCH 本来就是毫秒（下面判 surefire 报告新鲜度也要用它），只是终点没记。
-# 现在并行记一个 $BENCH_END（都是 Date.now() 口径，同一时钟，不受秒截断影响），
-# 耗时降级为一次 shell 减法——顺带省掉原来那次 node 进程。日志头仍写秒级 ISO 时间戳：
-# 那是给人读的，"什么时候跑的"，1s 精度足够。
-DURATION_MS=""
-if [ -s "$BENCH" ] && [ -s "$BENCH_END" ]; then
-  DURATION_MS=$(( $(cat "$BENCH_END") - $(cat "$BENCH") ))
-fi
-case "$DURATION_MS" in ''|*[!0-9]*) DURATION_MS=0 ;; esac
-[ "$DURATION_MS" -lt 0 ] && DURATION_MS=0
+# 耗时（DURATION_MS）在写日志头之前就算好了——预算行要用它，别再算第二遍：
+# 两次 Date.now() 差值不一致会让日志头与性能告警报出两个数。
 
 if [ "$DURATION_MS" -gt 0 ] && [ -f "$PERF_BASELINE" ]; then
   BASELINE_MS=$(node -e "
@@ -425,6 +478,39 @@ if [ "$DURATION_MS" -gt 0 ] && [ ! -f "$PERF_BASELINE" ]; then
   printf '{ "%s": %s }%s' "$ID" "$DURATION_MS" '' > "$PERF_BASELINE" 2>/dev/null
   echo "[perf] 基线已记录：${ID} = ${DURATION_MS}ms（后续运行将与此比对）" >&2
 fi
+
+# ---- usage 账本（P0 最小版，2026-12-04）----
+# 只记本次运行**亲眼看到**的事实：耗时、退出码、用例计数、绑定的提交。
+# token / 成本留空槽位——那需要宿主在每轮结束时提供，harness 现在拿不到；
+# 编一个数比留空更糟，因为它会让"省了 49% 成本"这类结论失去分母。
+#
+# HARNESS_PROFILE 是消融实验的分组标签（A 组/B 组各跑一遍同一工单），
+# 不设则记 default。它的唯一用途是让 ledger-report --compare 能把两组分开算。
+LEDGER_DIR="${HARNESS_LEDGER_DIR:-.ai/ledger}"
+node -e '
+  const fs = require("fs"), path = require("path");
+  if (process.env.HARNESS_LEDGER === "off") process.exit(0);
+  const [dir, task, id, dur, exp, code, tests, commit, profile, model] = process.argv.slice(1);
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, "usage.jsonl"), JSON.stringify({
+      ts: new Date().toISOString(),
+      kind: "verify",
+      task: task || null,
+      id,
+      duration_ms: Number(dur) || 0,
+      expected_ms: exp ? Number(exp) : null,
+      exit_code: Number(code),
+      tests_total: Number(tests) > 0 ? Number(tests) : null,
+      profile: profile || "default",
+      commit: commit && commit !== "unknown" ? commit : null,
+      model: model || null,
+    }) + "\n");
+  } catch (e) {
+    // 观测 fail-open：账本写不进去，不能反过来把一次真跑的证据判坏。
+    console.error("[usage] 记录失败（不影响证据）：" + e.message);
+  }
+' "$LEDGER_DIR" "$TASK" "$ID" "$DURATION_MS" "$EXPECTED_MS" "$CODE" "$TESTS_TOTAL" "$HEAD_COMMIT" "${HARNESS_PROFILE:-}" "${HARNESS_MODEL:-}"
 
 if [ "$CODE" -eq 0 ]; then
   echo "[verify] PASS  ${LOG}"

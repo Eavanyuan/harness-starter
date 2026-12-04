@@ -4,15 +4,15 @@
  *
  * 上下文压缩或换人接手后，最容易丢的不是代码，而是"现在推进到哪了"。
  * 输出内容按 modelTiers 的 scaffold 档分流（这是 scaffold 的真实行为，不只是展示）：
- *   full  → 档位行 + 进行中的任务与卡点清单 + 接手提醒（逐 TODO 提醒）
- *   light → 档位行 + 一行豁免说明；不注入任务清单（强模型自己找 state.json）
+ *   full  → 档位行 + 进行中的任务与卡点清单 + 最新一份 handoff 前 25 行 + 接手提醒
+ *   light → 档位行 + 一行豁免说明 + handoff 路径（不注入任务清单与内容，强模型自己找）
  * 两种档位都不豁免技能加载与 verify 证据链——那些是门禁，不是脚手架。
  *
  * 为什么必须真的分流：modelTiers 曾经长期没有代码读它，文档却在宣传"定义分层"。
  * 配置不生效比配置不存在更糟。现在 scaffold 既被读取、也改变输出，doctor 的
  * "配置键均有消费者"与这里的分支互为印证。
  */
-import { readdirSync, existsSync, readFileSync } from 'node:fs';
+import { readdirSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { REPO_ROOT, loadConfig, isAbandoned } from './lib/verify.mjs';
 import { recordEvent } from './lib/ledger.mjs';
@@ -20,6 +20,43 @@ import { recordEvent } from './lib/ledger.mjs';
 // HARNESS_ROOT 只给自测与 vendored 安装用，语义与 guard_state 一致。
 const ROOT = process.env.HARNESS_ROOT ? resolve(process.env.HARNESS_ROOT) : REPO_ROOT;
 const TASKS = join(ROOT, '.ai/tasks');
+
+/** full 档注入的 handoff 行数上限。超过就只给前 N 行 + 原文路径： */
+/** "读回全部"会把开场提示变成第二份任务文档，那和"不注入"一样难读。 */
+const HANDOFF_MAX_LINES = 25;
+
+/**
+ * 任务目录下的 handoff.md（工作记忆，见 AGENTS.md「交接笔记」）。
+ *
+ * 它**不是**状态源：进度与判据只认 state.json。handoff 是模型自己写的压缩笔记——
+ * 上下文将满时，最贵的不是"还剩几项"，而是"已经确认了什么、下一步从哪接"。
+ * 这份东西的写入方是模型（Write 工具），读取方是这里（接手开场只读前 25 行）。
+ */
+function handoffOf(name) {
+  const file = join(TASKS, name, 'handoff.md');
+  if (!existsSync(file)) return null;
+  let mtimeMs = 0;
+  let body = '';
+  try {
+    mtimeMs = statSync(file).mtimeMs;
+    body = readFileSync(file, 'utf8');
+  } catch {
+    return null; // 读不到就当没有：开场提示不该为了它整段失败
+  }
+  const lines = body.replace(/\r\n/g, '\n').split('\n');
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  if (!lines.length) return null;
+  return { name, path: `.ai/tasks/${name}/handoff.md`, lines, mtimeMs };
+}
+
+/** 人读的"多久以前"，只到天；用来判断这份笔记还值不值得信。 */
+function ago(ms) {
+  const min = Math.max(0, Math.round((Date.now() - ms) / 60000));
+  if (min < 60) return `${min} 分钟前`;
+  const h = Math.round(min / 60);
+  if (h < 48) return `${h} 小时前`;
+  return `${Math.round(h / 24)} 天前`;
+}
 
 /** `claude-*` 这类前缀通配，够用即可，不引入 glob 库。 */
 function matches(pattern, value) {
@@ -130,6 +167,12 @@ try {
       console.log(`[harness] 有任务停在等人：${stuck.map((s) => s.meta?.task || '?').join('、')}（详见各 state.json）`);
       console.log(`[harness] 恢复入口：node scripts/harness-cli.mjs resume . <slug>`);
     }
+    // handoff 只给路径不给内容：light 档的约定是"强模型自己去找"，
+    // 但"存在这份笔记"不是它能猜到的，所以这一行不豁免。
+    const hs = doing.slice(0, 3).map((s) => handoffOf(s.meta?.task || '?')).filter(Boolean);
+    if (hs.length) {
+      console.log(`[harness] 工作记忆：${hs.map((h) => `${h.path}（${ago(h.mtimeMs)}）`).join('、')}——接手先读，state.json 仍是唯一事实源`);
+    }
     process.exit(0);
   }
 
@@ -151,6 +194,31 @@ try {
     console.log('[harness] 进行中的任务：');
     for (const l of lines) console.log(l);
     console.log('接手前先读对应 state.json；不要凭会话记忆推断进度。');
+  }
+
+  // 工作记忆（handoff.md）：只注入**最新的一份**全文，其余给路径。
+  // 全部注入等于把开场变成第二份任务文档——和目标（让接手人 30 秒内知道从哪接）相反。
+  // 内容加 `| ` 前缀：一眼能分辨"harness 说的"和"上一段自己说的"。
+  const handoffs = doing
+    .slice(0, 3)
+    .map((s) => handoffOf(s.meta?.task || '?'))
+    .filter(Boolean)
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+  if (handoffs.length) {
+    const top = handoffs[0];
+    console.log(`[harness] 工作记忆 handoff：${top.path}（${ago(top.mtimeMs)} · ${top.lines.length} 行）`);
+    for (const l of top.lines.slice(0, HANDOFF_MAX_LINES)) console.log(`  | ${l}`);
+    if (top.lines.length > HANDOFF_MAX_LINES) {
+      console.log(`  | …（还有 ${top.lines.length - HANDOFF_MAX_LINES} 行，读原文）`);
+    }
+    console.log('  handoff 是上一段留下的压缩笔记；与 state.json 冲突时以 state.json 为准。');
+    for (const h of handoffs.slice(1)) {
+      console.log(`[harness] 另有 handoff：${h.path}（${ago(h.mtimeMs)} · ${h.lines.length} 行）`);
+    }
+  } else if (doing.length) {
+    console.log(
+      '[harness] 进行中的任务没有 handoff.md —— 阶段切换或上下文将满时，把「已确认事实 / 未决问题 / 下一步 / 关键文件行号」写进 .ai/tasks/<slug>/handoff.md，接手的人先读它。'
+    );
   }
 } catch {
   process.exit(0);

@@ -95,3 +95,12 @@ scripts/harness-cli.mjs | 批5：close 新增 --allow-outside <理由>（放行�
 scripts/check-skills.mjs | 批5：行数例外支持 {max,until,reason}，到期判红（本仓 checklist §5：例外必须有到期日） | 2026-12-31 | 2026-12-01
 harness.config.json | 批5：checklist 行数例外补 until/reason；skills.note 同步 | 2026-12-31 | 2026-12-01
 scripts/lib/cli/init.mjs | 批5：技能按本次 projects[].id ∪ extraStacks 裁剪（装什么栈带什么技能，否则开箱 check:skills 红） | 2026-12-31 | 2026-12-01
+
+# 2026-12-04 harness 瘦身批（用户会话中「落地 P1 + P2，在 P0 里只落最小版」授权）。
+# 由 agent 代写，仅本批一次性例外，不构成「agent 可以改考卷」的先例：
+# 四条改动都是判定器/包装器自身的可观测性，不放松任何判据。
+hooks/session_start.mjs | P2：按档位读回 .ai/tasks/<slug>/handoff.md（full 注入前 25 行，light 只给路径） | 2026-12-31 | 2026-12-04
+scripts/verify-run.sh | P1：--expected-ms 声明预期耗时（超线只告警，不改 exit_code）；P0：产证时追加 usage 账本 | 2026-12-31 | 2026-12-04
+scripts/ledger-report.mjs | P0 最小版：新增 --usage 与 --compare a,b（产证耗时/通过率的 A/B 对比，样本不足会明说） | 2026-12-31 | 2026-12-04
+scripts/lib/cli/state.mjs | P1：state todo add --expected-ms；P2：todo done 在仍有未完成项时提示 handoff | 2026-12-31 | 2026-12-04
+package.json | 注册 test:verify-budget / test:handoff 两套自测进 gate:serial | 2026-12-31 | 2026-12-04
