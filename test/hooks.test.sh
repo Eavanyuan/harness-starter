@@ -627,6 +627,38 @@ cat > "$TMP/acc-legacy.json" <<'EOF'
 EOF
 check "v1 存量任务无 acceptance → 放行（不追溯）" 0 "$(run_state "$TMP/acc-legacy.json")"
 
+echo "== 43. session_start：meter 把已发生的成本回灌给模型（full 档）=="
+# 度量此前只往人那边流（stderr / 日志头 / ledger-report），模型自己看不到成本。
+# 回灌的判据必须同时成立：只认有归属的行、只报亲眼看到的字段、读不到就不说话。
+mkdir -p "$TMP/.ai/tasks/metered" "$TMP/ledger"
+cat > "$TMP/.ai/tasks/metered/state.json" <<'EOF'
+{"meta":{"task":"metered"},"stage":"impl","todos":[{"id":"T1","status":"doing"}],"blockers":[]}
+EOF
+cat > "$TMP/ledger/usage.jsonl" <<'EOF'
+{"ts":"2026-12-08T01:00:00.000Z","kind":"verify","task":"metered","id":"T1","duration_ms":30000,"expected_ms":20000,"exit_code":0,"tests_total":10,"profile":"default","commit":null,"model":null}
+{"ts":"2026-12-08T02:00:00.000Z","kind":"verify","task":"metered","id":"T2","duration_ms":60000,"expected_ms":40000,"exit_code":1,"tests_total":8,"profile":"default","commit":null,"model":null}
+{"ts":"2026-12-08T02:30:00.000Z","kind":"verify","task":null,"id":"T3","duration_ms":999000,"exit_code":0,"tests_total":1,"profile":"default","commit":null,"model":null}
+{"ts":"2026-12-08T02:40:00.000Z","kind":"verify","task":"other","id":"T4","duration_ms":888000,"exit_code":0,"tests_total":1,"profile":"default","commit":null,"model":null}
+这一行是坏 JSON，meter 不该因此整段消失
+EOF
+out43="$(HARNESS_MODEL=qwen-9 node "$HERE/hooks/session_start.mjs" </dev/null 2>/dev/null)"
+check "full 档打出 meter 段" 1 "$(printf '%s' "$out43" | grep -c 'meter（本任务已发生的成本')"
+check "只统计本任务的行（2 次）" 1 "$(printf '%s' "$out43" | grep -c '· metered — 产证 2 次')"
+check "累计耗时按本任务求和（1.5 分钟）" 1 "$(printf '%s' "$out43" | grep -c '累计 1.5 分钟')"
+check "红过的运行要留痕" 1 "$(printf '%s' "$out43" | grep -c '红 1 次')"
+check "预算消耗只按声明过的行算（150%）" 1 "$(printf '%s' "$out43" | grep -c 'Σ实际/Σ声明=150%')"
+check "无归属（task=null）与别的任务不摊派" 0 "$(printf '%s' "$out43" | grep -cE '999|888')"
+check "token/成本维度缺失要说清，不能读成零" 1 "$(printf '%s' "$out43" | grep -c '未含 token/成本')"
+
+out43b="$(HARNESS_MODEL=claude-test node "$HERE/hooks/session_start.mjs" </dev/null 2>/dev/null)"
+check "light 档不注入 meter（少替强模型决定）" 0 "$(printf '%s' "$out43b" | grep -c 'meter（本任务已发生的成本')"
+
+rm -f "$TMP/ledger/usage.jsonl"
+out43c="$(HARNESS_MODEL=qwen-9 node "$HERE/hooks/session_start.mjs" </dev/null 2>/dev/null)"
+check "账本不存在就不打 meter（不编 0 次）" 0 "$(printf '%s' "$out43c" | grep -c 'meter（本任务已发生的成本')"
+check "meter 缺席不影响其余开场输出（fail-open）" 1 "$(printf '%s' "$out43c" | grep -c '^\[harness\] 进行中的任务：$')"
+rm -rf "$TMP/.ai/tasks/metered"
+
 echo
 printf "结果：%d 通过，%d 失败\n" "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

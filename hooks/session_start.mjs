@@ -4,7 +4,7 @@
  *
  * 上下文压缩或换人接手后，最容易丢的不是代码，而是"现在推进到哪了"。
  * 输出内容按 modelTiers 的 scaffold 档分流（这是 scaffold 的真实行为，不只是展示）：
- *   full  → 档位行 + 进行中的任务与卡点清单 + 最新一份 handoff 前 25 行 + 接手提醒
+ *   full  → 档位行 + 进行中的任务与卡点清单 + meter（已发生的成本）+ 最新一份 handoff 前 25 行 + 接手提醒
  *   light → 档位行 + 一行豁免说明 + handoff 路径（不注入任务清单与内容，强模型自己找）
  * 两种档位都不豁免技能加载与 verify 证据链——那些是门禁，不是脚手架。
  *
@@ -116,6 +116,76 @@ function runtimeLine() {
   );
 }
 
+/**
+ * meter —— 把本任务**已经发生**的成本回灌给模型（full 档）。
+ *
+ * 起因：我们的度量一直只往人那边流（stderr 超预算提示、日志头 `# budget:`、
+ * ledger-report 的表格），模型自己看不到"这个任务已经跑了多久、离声明预算
+ * 还剩多少"。于是它只能在收尾时被动挨一条告警，无法在过程中据此收敛。
+ *
+ * 事实源只有 .ai/ledger/usage.jsonl（verify-run 每次产证追加一行）。三条硬规矩：
+ *   1. 只认 kind=verify 且带 task 的行——没声明归属的证据摊不到任何任务头上，
+ *      硬摊会造出一份不存在的成本。
+ *   2. 只报**亲眼看到**的字段：耗时、退出码、声明预算。token/成本至今采不到
+ *      （宿主没有 Stop 钩子），所以不写数字，并在行尾说清这一维缺失——
+ *      缺一个维度不能看起来像"成本为零"。
+ *   3. 读不到就整段不输出（fail-open）：开场提示不该因为账本坏了而少一段，
+ *      也不该打出一行"0 次产证"——那是把"没统计到"说成"没发生过"。
+ */
+const LEDGER_DIR = process.env.HARNESS_LEDGER_DIR
+  ? resolve(process.env.HARNESS_LEDGER_DIR)
+  : join(ROOT, '.ai/ledger');
+
+let usageCache;
+function usageRows() {
+  if (usageCache !== undefined) return usageCache;
+  usageCache = [];
+  try {
+    const file = join(LEDGER_DIR, 'usage.jsonl');
+    if (existsSync(file)) {
+      for (const line of readFileSync(file, 'utf8').split('\n')) {
+        if (!line.trim()) continue;
+        try {
+          const row = JSON.parse(line);
+          if (row && row.kind === 'verify' && typeof row.task === 'string' && row.task) usageCache.push(row);
+        } catch {
+          // 坏行跳过：一条脏记录不该让整个 meter 消失。
+        }
+      }
+    }
+  } catch {
+    usageCache = [];
+  }
+  return usageCache;
+}
+
+/** 时长文案：meter 是给模型看的，但数字形态要一眼可比。 */
+function fmtDur(ms) {
+  if (!(ms > 0)) return '0 秒';
+  if (ms < 60000) return `${Math.round(ms / 1000)} 秒`;
+  if (ms < 3600000) return `${(ms / 60000).toFixed(1)} 分钟`;
+  return `${(ms / 3600000).toFixed(1)} 小时`;
+}
+
+function meterOf(name) {
+  const rows = usageRows().filter((r) => r.task === name);
+  if (!rows.length) return null;
+  const total = rows.reduce((a, r) => a + (Number(r.duration_ms) || 0), 0);
+  const red = rows.filter((r) => Number(r.exit_code) !== 0).length;
+  // Σ实际/Σ声明 只在声明过预算的行上算：把没声明的运行混进分母，
+  // 会把"预算用了多少"稀释成一个没人能解读的百分比。
+  const declared = rows.filter((r) => Number(r.expected_ms) > 0);
+  const sumExp = declared.reduce((a, r) => a + Number(r.expected_ms), 0);
+  const sumAct = declared.reduce((a, r) => a + (Number(r.duration_ms) || 0), 0);
+  const last = rows.reduce((m, r) => Math.max(m, Date.parse(r.ts) || 0), 0);
+
+  const parts = [`产证 ${rows.length} 次`, `累计 ${fmtDur(total)}`];
+  if (red) parts.push(`红 ${red} 次`);
+  if (sumExp > 0) parts.push(`Σ实际/Σ声明=${Math.round((sumAct * 100) / sumExp)}%`);
+  if (last) parts.push(`最近 ${ago(last)}`);
+  return `· ${name} — ${parts.join('｜')}`;
+}
+
 try {
   // #22：session 心跳入账（events.jsonl，与 deny.jsonl 分文件）。只有 deny 才留痕时，
   // "编码时段门禁到底在不在线"无法自证——这条心跳就是在线证明。
@@ -194,6 +264,15 @@ try {
     console.log('[harness] 进行中的任务：');
     for (const l of lines) console.log(l);
     console.log('接手前先读对应 state.json；不要凭会话记忆推断进度。');
+  }
+
+  // meter：把已发生的成本摆给模型看（full 档）。放在 handoff 之前——
+  // 先知道"已经花了多少"，再读"上一段留下的笔记"，顺序与决策顺序一致。
+  const meters = doing.slice(0, 3).map((s) => meterOf(s.meta?.task || '?')).filter(Boolean);
+  if (meters.length) {
+    console.log('[harness] meter（本任务已发生的成本，模型自用）：');
+    for (const m of meters) console.log(m);
+    console.log('  未含 token/成本：宿主没有 Stop 钩子，这一维采不到——别把缺项读成零。');
   }
 
   // 工作记忆（handoff.md）：只注入**最新的一份**全文，其余给路径。
